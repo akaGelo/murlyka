@@ -95,7 +95,10 @@ mod tests {
     fn save_and_load_roundtrip_creates_directory() {
         let dir = TempDir::new("config-roundtrip");
         let config_dir = dir.path().join("nested");
-        let config = Config { intro_seen: true };
+        let config = Config {
+            intro_seen: true,
+            microphone: Some("alsa:hw:1,0".to_owned()),
+        };
         save_atomic(&config_dir, &config).expect("save config");
         assert!(!config_dir.join(TEMP_FILE_NAME).exists());
         assert_eq!(load(&config_dir).expect("load saved config"), config);
@@ -106,8 +109,22 @@ mod tests {
     #[test]
     fn save_atomic_replaces_existing_file() {
         let dir = TempDir::new("config-replace");
-        save_atomic(dir.path(), &Config { intro_seen: true }).expect("first save");
-        save_atomic(dir.path(), &Config { intro_seen: false }).expect("second save");
+        save_atomic(
+            dir.path(),
+            &Config {
+                intro_seen: true,
+                microphone: None,
+            },
+        )
+        .expect("first save");
+        save_atomic(
+            dir.path(),
+            &Config {
+                intro_seen: false,
+                microphone: None,
+            },
+        )
+        .expect("second save");
         assert_eq!(load(dir.path()).expect("reload config"), Config::default());
         assert!(!dir.path().join(TEMP_FILE_NAME).exists());
     }
