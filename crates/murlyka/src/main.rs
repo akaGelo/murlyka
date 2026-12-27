@@ -1,3 +1,8 @@
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "microphone capture is wired in record-window")
+)]
+mod audio;
 mod config;
 mod instance;
 mod model_store;
