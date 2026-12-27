@@ -10,5 +10,5 @@ publish = false
 
 [workspace.dependencies]
 anyhow = "1.0.105"
-murlyka-core = { path = "crates/murlyka-core" }
+murlyka-core = { path = "crates/murlyka-core", version = "0.1.0" }
 thiserror = "2.0.24"
