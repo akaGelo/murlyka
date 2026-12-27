@@ -6,6 +6,12 @@ mod audio;
 mod config;
 mod instance;
 mod model_store;
+#[cfg(feature = "sherpa")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "streaming recognition is wired in record-window")
+)]
+mod sherpa;
 #[cfg(test)]
 mod test_support;
 
