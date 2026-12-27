@@ -10,7 +10,10 @@ publish = false
 
 [workspace.dependencies]
 anyhow = "1.0.105"
+audioadapter-buffers = "5.2.0"
+cpal = "0.18.2"
 murlyka-core = { path = "crates/murlyka-core", version = "0.1.0" }
+rubato = "5.1.1"
 serde = { version = "1.0.230", features = ["derive"] }
 sha2 = "0.11.3"
 thiserror = "2.0.24"

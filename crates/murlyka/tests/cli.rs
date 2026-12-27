@@ -164,7 +164,10 @@ fn version_prints_version_without_touching_directories() {
 fn boot_with_present_model_and_intro_seen_exits_silently() {
     let dirs = IsolatedDirs::new("boot-intro-seen");
     let model_dir = dirs.create_model_dir();
-    let config_path = dirs.write_config(&Config { intro_seen: true });
+    let config_path = dirs.write_config(&Config {
+        intro_seen: true,
+        microphone: None,
+    });
     let config_before = fs::read_to_string(&config_path).expect("read config before boot");
 
     // A present model must not make any network call, even with a broken override.
