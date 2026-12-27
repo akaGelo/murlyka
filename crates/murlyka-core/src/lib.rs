@@ -2,6 +2,7 @@
 
 pub mod asr;
 pub mod audio;
+pub mod draft;
 pub mod lifecycle;
 pub mod model;
 pub mod paths;
