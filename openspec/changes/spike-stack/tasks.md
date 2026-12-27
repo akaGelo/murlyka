@@ -16,7 +16,7 @@
 
 - [x] 3.1 Minimal GPUI 0.3.x window 408×468 above other windows on X11 and Wayland; check decorations, show/hide (X11 verified on Xvfb and real i3 — not tiled, above managed windows, 408×468 logical = 638×731 px at scale 1.5625; Wayland smoke via mini headless compositor — opens as xdg_toplevel, overlay needs LayerShell/AnchoredPopup; real Wayland pending)
 - [x] 3.2 Keyboard handling: Enter/Space/Esc/Backspace and `.,!?;:` in RU layout, IME behavior, focus retention (keys and RU layout verified on Xvfb; Enter/Esc/Backspace/Space and punctuation verified on real i3 after XSetInputFocus helper; IME unverified)
-- [ ] 3.3 Single-binary build and packaging on Linux; check GPUI builds in a Windows/macOS CI matrix (Linux debug build done; GitHub CI matrix for Windows/macOS not run yet)
+- [x] 3.3 Single-binary build and packaging on Linux; check GPUI builds in a Windows/macOS CI matrix (Linux single-binary debug build done; GPUI compile probe matrix ubuntu/windows/macos green in run 52141771005 on branch `spike-ci-matrix`; compile-only, no window run)
 - [x] 3.4 Assess fallback (egui/iced/native windows) if GPUI fails the requirements
 
 ## 4. Audio and insert spike
