@@ -363,6 +363,9 @@ mod tests {
     }
 
     fn handle_connection(mut stream: TcpStream, routes: &Routes, requests: &Mutex<Vec<String>>) {
+        // Accepted sockets can inherit the listener's non-blocking mode on some
+        // platforms; force blocking mode before reading the request.
+        let _ = stream.set_nonblocking(false);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let request_line = {
             let mut reader = BufReader::new(&mut stream);
