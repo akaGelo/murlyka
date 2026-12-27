@@ -16,6 +16,7 @@ murlyka-core = { path = "crates/murlyka-core", version = "0.1.0" }
 rubato = "5.1.1"
 serde = { version = "1.0.230", features = ["derive"] }
 sha2 = "0.11.3"
+sherpa-onnx = { version = "2.0.4", default-features = false, features = ["shared"] }
 thiserror = "2.0.24"
 toml = "1.2.3"
 ureq = "3.6.1"

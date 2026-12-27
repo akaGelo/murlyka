@@ -1,5 +1,6 @@
 //! Pure, OS-independent logic for `murlyka`.
 
+pub mod asr;
 pub mod audio;
 pub mod lifecycle;
 pub mod model;
