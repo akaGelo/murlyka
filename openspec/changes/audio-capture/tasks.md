@@ -19,4 +19,4 @@
 
 - [x] 4.1 Update `.github/workflows/ci.yml` Linux `check` job to install `pkg-config` and `libasound2-dev` before cargo steps; verify the workflow YAML parses.
 - [x] 4.2 Run the full gate set: `cargo fmt --all -- --check`, `cargo check --all-targets`, `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --strict --all`; all pass.
-- [ ] 4.3 Coordinator: PR CI green on all jobs (check matrix, openspec, deny; update `deny.toml` allow-list if cargo-deny reports new licenses), squash-merge, archive the change.
+- [x] 4.3 Coordinator: PR CI green on all jobs (check matrix, openspec, deny; update `deny.toml` allow-list if cargo-deny reports new licenses), squash-merge, archive the change.
