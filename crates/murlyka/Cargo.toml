@@ -9,3 +9,5 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 murlyka-core.workspace = true
+sha2.workspace = true
+ureq.workspace = true
