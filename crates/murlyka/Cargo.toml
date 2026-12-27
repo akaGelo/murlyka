@@ -1,0 +1,11 @@
+[package]
+name = "murlyka"
+description = "Local RU/EN dictation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+murlyka-core.workspace = true
