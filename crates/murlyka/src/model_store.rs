@@ -406,6 +406,11 @@ mod tests {
         };
         let _ = stream.write_all(&response);
         let _ = stream.flush();
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        // Wait for the client to close its side so Windows does not reset the
+        // connection while the response is still being read.
+        let mut drain = [0u8; 64];
+        while stream.read(&mut drain).is_ok_and(|read| read > 0) {}
     }
 
     fn model_dir(dir: &TempDir) -> PathBuf {
