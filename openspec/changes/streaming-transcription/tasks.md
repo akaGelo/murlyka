@@ -14,4 +14,4 @@
 - [x] 3.1 Add an ignored smoke test in the `sherpa` module (unit test inside `sherpa.rs`, since the app is a binary crate): reads `MURLYKA_TEST_MODEL_DIR` and `MURLYKA_TEST_WAV`, returns early when unset, asserts non-empty partial and final text without printing the transcript.
 - [x] 3.2 Run the smoke test locally with `SHERPA_ONNX_LIB_DIR=/tmp/murlyka-spike/sherpa-build/lib`, `MURLYKA_TEST_MODEL_DIR=/tmp/murlyka-spike/models/streaming` and valid 16 kHz fixtures (`/tmp/murlyka-close/asr/wav16/ctrl-ru.wav`, `/tmp/murlyka-spike/en-16k.wav`; the spike `test-ru.wav` is truncated); record outcomes and timings in the report.
 - [x] 3.3 Run the full gate set: `cargo fmt --all -- --check`, `cargo check --all-targets`, `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --strict --all`, plus the `--features sherpa` check/clippy and the ignored smoke test; all pass.
-- [ ] 3.4 Coordinator: PR CI green on all jobs (check matrix, openspec, deny), squash-merge, archive the change.
+- [x] 3.4 Coordinator: PR CI green on all jobs (check matrix, openspec, deny), squash-merge, archive the change.
