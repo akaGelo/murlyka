@@ -22,5 +22,5 @@
 ## 5. CI and checks
 
 - [x] 5.1 Add `.github/workflows/ci.yml` (push/PR to `main` and `workflow_dispatch`): `check` matrix on ubuntu-latest/windows-latest/macos-latest with toolchain 1.100.1 + rustfmt/clippy running `cargo fmt --all -- --check`, `cargo check --all-targets`, `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace`; `openspec` job on ubuntu with `@fission-ai/openspec@2.4.2` running `openspec validate --strict`; `deny` job on ubuntu running `cargo deny check` with `deny.toml` (advisories, license allow-list, bans, sources); verify the local gate commands pass and the workflow YAML parses.
-- [ ] 5.2 Coordinator pushes a branch and confirms the CI run is green on all jobs (check matrix, openspec, deny) before this change is archived.
+- [x] 5.2 Coordinator pushes a branch and confirms the CI run is green on all jobs (check matrix, openspec, deny) before this change is archived.
 - [x] 5.3 Run the full gate set locally: `cargo fmt --all -- --check`, `cargo check --all-targets`, `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --strict`; all pass.
