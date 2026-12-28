@@ -6,10 +6,41 @@ use murlyka_core::insert::{
     restore_clipboard,
 };
 
-#[cfg(target_os = "macos")]
-const PASTE_MODIFIER: Key = Key::Meta;
-#[cfg(not(target_os = "macos"))]
-const PASTE_MODIFIER: Key = Key::Control;
+/// Keyboard shortcut used to paste the final text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PasteShortcut {
+    /// Ctrl+V on Linux/Windows, Cmd+V on macOS.
+    Default,
+    /// Ctrl+Shift+V for terminal targets on Linux/Windows; Cmd+V on macOS.
+    Terminal,
+}
+
+impl PasteShortcut {
+    fn for_target(terminal: bool) -> Self {
+        if terminal {
+            Self::Terminal
+        } else {
+            Self::Default
+        }
+    }
+
+    /// Modifiers held around the `v` key press, in press order.
+    fn modifiers(self) -> &'static [Key] {
+        #[cfg(target_os = "macos")]
+        {
+            // macOS terminals paste with Cmd+V like every other application.
+            let _ = self;
+            &[Key::Meta]
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            match self {
+                Self::Default => &[Key::Control],
+                Self::Terminal => &[Key::Control, Key::Shift],
+            }
+        }
+    }
+}
 
 /// Clipboard text, input injector and saved clipboard state captured before
 /// the window hides.
@@ -21,7 +52,10 @@ pub struct PreparedInsertion {
 
 impl PreparedInsertion {
     /// Saves the current clipboard text, puts `text` on the clipboard and opens
-    /// the input injector.
+    /// the input injector for the target kind.
+    ///
+    /// `terminal` selects Ctrl+Shift+V on Linux/Windows; other targets keep
+    /// Ctrl+V and macOS always uses Cmd+V.
     ///
     /// Runs on the foreground thread while the window is still visible so any
     /// failure can be shown instead of hiding the window. When the injector
@@ -34,11 +68,14 @@ impl PreparedInsertion {
     /// be opened or read, [`InsertError::ClipboardWriteFailed`] when `text`
     /// cannot be placed on it, and [`InsertError::InputUnavailable`] when
     /// synthetic input is unavailable.
-    pub fn prepare(text: &str) -> Result<Self, InsertError> {
+    pub fn prepare(text: &str, terminal: bool) -> Result<Self, InsertError> {
         let mut clipboard = ArboardClipboard::open()?;
         let previous = prepare_text(&mut clipboard, text)?;
         let keys = match Enigo::new(&Settings::default()) {
-            Ok(inner) => EnigoKeys { inner },
+            Ok(inner) => EnigoKeys {
+                inner,
+                shortcut: PasteShortcut::for_target(terminal),
+            },
             Err(_) => {
                 restore_clipboard(&mut clipboard, previous);
                 return Err(InsertError::InputUnavailable);
@@ -107,19 +144,176 @@ impl Clipboard for ArboardClipboard {
 
 struct EnigoKeys {
     inner: Enigo,
+    shortcut: PasteShortcut,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyAction {
+    Press(Key),
+    Click(Key),
+    Release(Key),
+}
+
+fn run_paste_sequence(
+    modifiers: &[Key],
+    mut send: impl FnMut(KeyAction) -> bool,
+) -> Result<(), InsertError> {
+    let mut pressed = 0;
+    let mut failed = false;
+    for &modifier in modifiers {
+        if !send(KeyAction::Press(modifier)) {
+            failed = true;
+            break;
+        }
+        pressed += 1;
+    }
+    if !failed && !send(KeyAction::Click(Key::Unicode('v'))) {
+        failed = true;
+    }
+    for &modifier in modifiers[..pressed].iter().rev() {
+        if !send(KeyAction::Release(modifier)) {
+            failed = true;
+        }
+    }
+    if failed {
+        Err(InsertError::PasteFailed)
+    } else {
+        Ok(())
+    }
 }
 
 impl PasteKeys for EnigoKeys {
     fn send_paste(&mut self) -> Result<(), InsertError> {
-        if self.inner.key(PASTE_MODIFIER, Direction::Press).is_err() {
-            let _ = self.inner.key(PASTE_MODIFIER, Direction::Release);
-            return Err(InsertError::PasteFailed);
+        run_paste_sequence(self.shortcut.modifiers(), |action| match action {
+            KeyAction::Press(key) => self.inner.key(key, Direction::Press).is_ok(),
+            KeyAction::Click(key) => self.inner.key(key, Direction::Click).is_ok(),
+            KeyAction::Release(key) => self.inner.key(key, Direction::Release).is_ok(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_shortcut_adds_shift_outside_macos() {
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(
+                PasteShortcut::for_target(true).modifiers(),
+                &[Key::Meta][..]
+            );
+            assert_eq!(
+                PasteShortcut::for_target(false).modifiers(),
+                &[Key::Meta][..]
+            );
         }
-        let paste = self.inner.key(Key::Unicode('v'), Direction::Click);
-        let release = self.inner.key(PASTE_MODIFIER, Direction::Release);
-        if paste.is_err() || release.is_err() {
-            return Err(InsertError::PasteFailed);
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(
+                PasteShortcut::for_target(true).modifiers(),
+                &[Key::Control, Key::Shift][..]
+            );
+            assert_eq!(
+                PasteShortcut::for_target(false).modifiers(),
+                &[Key::Control][..]
+            );
         }
-        Ok(())
+    }
+
+    fn run_failing(
+        modifiers: &[Key],
+        should_fail: impl Fn(KeyAction) -> bool,
+    ) -> (Result<(), InsertError>, Vec<KeyAction>) {
+        let mut log = Vec::new();
+        let result = run_paste_sequence(modifiers, |action| {
+            log.push(action);
+            !should_fail(action)
+        });
+        (result, log)
+    }
+
+    #[test]
+    fn ctrl_press_failure_stops_before_click() {
+        use KeyAction::{Click, Press};
+        let (result, log) = run_failing(&[Key::Control, Key::Shift], |action| {
+            action == Press(Key::Control)
+        });
+        assert_eq!(result, Err(InsertError::PasteFailed));
+        assert_eq!(log, vec![Press(Key::Control)]);
+        assert!(!log.contains(&Click(Key::Unicode('v'))));
+    }
+
+    #[test]
+    fn shift_press_failure_still_releases_ctrl() {
+        use KeyAction::{Press, Release};
+        let (result, log) = run_failing(&[Key::Control, Key::Shift], |action| {
+            action == Press(Key::Shift)
+        });
+        assert_eq!(result, Err(InsertError::PasteFailed));
+        assert_eq!(
+            log,
+            vec![
+                Press(Key::Control),
+                Press(Key::Shift),
+                Release(Key::Control),
+            ]
+        );
+    }
+
+    #[test]
+    fn click_failure_releases_modifiers_in_reverse_order() {
+        use KeyAction::{Click, Press, Release};
+        let (result, log) = run_failing(&[Key::Control, Key::Shift], |action| {
+            action == Click(Key::Unicode('v'))
+        });
+        assert_eq!(result, Err(InsertError::PasteFailed));
+        assert_eq!(
+            log,
+            vec![
+                Press(Key::Control),
+                Press(Key::Shift),
+                Click(Key::Unicode('v')),
+                Release(Key::Shift),
+                Release(Key::Control),
+            ]
+        );
+    }
+
+    #[test]
+    fn release_failure_still_releases_remaining_modifiers() {
+        use KeyAction::{Click, Press, Release};
+        let (result, log) = run_failing(&[Key::Control, Key::Shift], |action| {
+            action == Release(Key::Shift)
+        });
+        assert_eq!(result, Err(InsertError::PasteFailed));
+        assert_eq!(
+            log,
+            vec![
+                Press(Key::Control),
+                Press(Key::Shift),
+                Click(Key::Unicode('v')),
+                Release(Key::Shift),
+                Release(Key::Control),
+            ]
+        );
+    }
+
+    #[test]
+    fn terminal_sequence_succeeds() {
+        use KeyAction::{Click, Press, Release};
+        let (result, log) = run_failing(&[Key::Control, Key::Shift], |_| false);
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            log,
+            vec![
+                Press(Key::Control),
+                Press(Key::Shift),
+                Click(Key::Unicode('v')),
+                Release(Key::Shift),
+                Release(Key::Control),
+            ]
+        );
     }
 }
