@@ -18,7 +18,7 @@ The repository MUST include `LICENSE` with the MITNC-1.1 text and the owner's co
 - **THEN** they see the thank-you to Sber and the GigaAM team, plus sherpa-onnx and GPUI attributions with their licenses
 
 #### Scenario: Release archive carries notices
-- **WHEN** the Linux release archive is unpacked
+- **WHEN** any release archive (Linux, macOS or Windows) is unpacked
 - **THEN** it contains `LICENSE`, `THIRD_PARTY.md` and the `LICENSES/` texts
 
 ### Requirement: Russian README with visuals
@@ -30,7 +30,7 @@ The repository MUST include `LICENSE` with the MITNC-1.1 text and the owner's co
 
 #### Scenario: README covers installation and hotkeys
 - **WHEN** a reader wants to install and bind a hotkey
-- **THEN** the README documents the release installer, building with sherpa, and hotkey setup examples for i3, GNOME, KDE, Windows and macOS
+- **THEN** the README documents the Linux release installer, the macOS and Windows release archives with their Gatekeeper/SmartScreen steps, building with sherpa, and hotkey setup examples for i3, GNOME, KDE, Windows and macOS
 
 #### Scenario: README states limitations and permissions
 - **WHEN** a reader checks platform support
@@ -50,3 +50,51 @@ Pushing a `v*` tag MUST trigger a workflow that builds the Linux x86_64 binary w
 #### Scenario: Installed binary works standalone
 - **WHEN** the installed binary runs without `LD_LIBRARY_PATH`
 - **THEN** it finds the bundled sherpa libraries next to itself and `--version` prints the version
+
+### Requirement: macOS release bundle
+The tag workflow MUST build macOS arm64 and macOS x86_64 binaries with the pinned sherpa feature, package each as a zipped `Murlyka.app` with an `Info.plist` carrying a stable bundle id, `NSMicrophoneUsageDescription` and `LSUIElement`, bundle the sherpa dylibs beside the binary, ad-hoc sign the app, and publish `murlyka-aarch64-apple-darwin.zip` and `murlyka-x86_64-apple-darwin.zip`.
+
+#### Scenario: macOS bundles on tag
+- **WHEN** a `v*` tag is pushed
+- **THEN** the workflow builds the pinned sherpa fork and release binary for `aarch64-apple-darwin` and `x86_64-apple-darwin` and publishes both zipped app bundles
+
+#### Scenario: macOS bundle is a valid app
+- **WHEN** a macOS release zip is unpacked
+- **THEN** `Murlyka.app/Contents/Info.plist` has a stable `CFBundleIdentifier`, `NSMicrophoneUsageDescription` and `LSUIElement`, the sherpa dylibs resolve from the binary, `codesign --verify --strict` passes, and the binary `--version` prints the release version without `DYLD_LIBRARY_PATH`
+
+#### Scenario: macOS bundle carries notices
+- **WHEN** a macOS release zip is unpacked
+- **THEN** the app bundle includes `LICENSE`, `THIRD_PARTY.md` and `LICENSES/`
+
+### Requirement: Windows release archive
+The tag workflow MUST build the Windows x86_64 binary with the pinned sherpa feature and publish a portable `murlyka-x86_64-pc-windows-msvc.zip` containing `murlyka.exe`, `sherpa-onnx-c-api.dll`, `onnxruntime.dll`, `LICENSE`, `THIRD_PARTY.md`, `README.md` and `LICENSES/`.
+
+#### Scenario: Windows archive on tag
+- **WHEN** a `v*` tag is pushed
+- **THEN** the workflow builds the pinned sherpa fork and release binary for `x86_64-pc-windows-msvc` and publishes the portable zip
+
+#### Scenario: Windows binary works standalone
+- **WHEN** the Windows archive is unpacked
+- **THEN** `murlyka.exe --version` prints the release version with the bundled DLLs beside the executable and without extra `PATH` entries
+
+### Requirement: Unified release publishing
+Release archives MUST be built in separate jobs and published once after all build jobs succeed, with one `SHA256SUMS` covering every archive and the Linux install script; rerunning a release for an existing tag MUST replace assets without failing.
+
+#### Scenario: All platforms in one release
+- **WHEN** a `v*` tag is pushed and all build jobs succeed
+- **THEN** the GitHub Release contains the Linux x86_64 tarball, both macOS zips, the Windows zip, one `SHA256SUMS` with entries for each archive, and `install-linux.sh`
+
+#### Scenario: Release rerun is idempotent
+- **WHEN** the release workflow is rerun for a tag whose GitHub Release already exists
+- **THEN** the existing assets are replaced with the newly built ones and the workflow succeeds
+
+### Requirement: Unsigned macOS and Windows guidance
+Because releases are not signed with an Apple Developer ID or a Windows code-signing certificate, `README.md` MUST describe the macOS Gatekeeper and TCC steps and the Windows SmartScreen step for opening the downloaded artifacts.
+
+#### Scenario: macOS user opens the downloaded app
+- **WHEN** a reader installs the macOS release
+- **THEN** the README explains removing `com.apple.quarantine` or allowing the app in Privacy & Security, launching it from Shortcuts with `open -na Murlyka.app`, and that ad-hoc updates may ask for Microphone, Accessibility and Input Monitoring again
+
+#### Scenario: Windows user opens the downloaded archive
+- **WHEN** a reader installs the Windows release
+- **THEN** the README explains the SmartScreen «Windows protected your PC» prompt, «More info» → «Run anyway» or unblocking the archive, and that there is no installer
