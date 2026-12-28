@@ -15,6 +15,7 @@ const POINTER_ROOT_FOCUS: u32 = 1;
 pub struct FocusReturn {
     saved: Option<u32>,
     terminal: bool,
+    restore_focus: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -22,9 +23,21 @@ impl FocusReturn {
     /// Captures the currently focused X11 window, ignoring none, pointer root
     /// and errors, and classifies its `WM_CLASS` best-effort.
     pub fn capture() -> Self {
+        Self::capture_with_wayland_display(std::env::var_os("WAYLAND_DISPLAY").as_deref())
+    }
+
+    fn capture_with_wayland_display(wayland_display: Option<&std::ffi::OsStr>) -> Self {
         use x11rb::protocol::xproto::ConnectionExt;
         use x11rb::rust_connection::RustConnection;
 
+        let restore_focus = restores_x11_focus(wayland_display);
+        if !restore_focus {
+            return Self {
+                saved: None,
+                terminal: false,
+                restore_focus,
+            };
+        }
         let mut saved = None;
         let mut terminal = false;
         if let Ok((connection, _screen)) = RustConnection::connect(None) {
@@ -37,7 +50,11 @@ impl FocusReturn {
                 terminal = is_terminal_window(&connection, xid);
             }
         }
-        Self { saved, terminal }
+        Self {
+            saved,
+            terminal,
+            restore_focus,
+        }
     }
 
     /// Returns whether the remembered window looks like a terminal.
@@ -47,11 +64,17 @@ impl FocusReturn {
 
     /// Restores the saved window focus, falling back to pointer root when the
     /// saved window is gone or no focus was captured.
+    ///
+    /// In a Wayland session the compositor returns focus when the popup
+    /// closes, so X11 focus is left untouched.
     pub fn restore(self) {
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::{ConnectionExt, InputFocus};
         use x11rb::rust_connection::RustConnection;
 
+        if !self.restore_focus {
+            return;
+        }
         let Ok((connection, _screen)) = RustConnection::connect(None) else {
             return;
         };
@@ -79,6 +102,13 @@ impl FocusReturn {
 #[cfg(target_os = "linux")]
 fn restorable_focus(focus: u32) -> Option<u32> {
     (focus != x11rb::NONE && focus != POINTER_ROOT_FOCUS).then_some(focus)
+}
+
+/// Whether the app saves and restores X11 focus: not in a Wayland session,
+/// where the compositor returns focus when the popup closes.
+#[cfg(target_os = "linux")]
+fn restores_x11_focus(wayland_display: Option<&std::ffi::OsStr>) -> bool {
+    !crate::wayland::is_wayland_session_from(wayland_display)
 }
 
 /// Best-effort check of an X11 window's `WM_CLASS` values for a terminal.
@@ -289,6 +319,23 @@ mod tests {
         assert_eq!(restorable_focus(0), None);
         assert_eq!(restorable_focus(POINTER_ROOT_FOCUS), None);
         assert_eq!(restorable_focus(6291468), Some(6291468));
+    }
+
+    #[test]
+    fn wayland_session_skips_x11_focus_restore() {
+        let wayland = std::ffi::OsStr::new("wayland-0");
+        assert!(!restores_x11_focus(Some(wayland)));
+        assert!(restores_x11_focus(None));
+        assert!(restores_x11_focus(Some(std::ffi::OsStr::new(""))));
+    }
+
+    #[test]
+    fn wayland_capture_saves_no_window_and_no_terminal() {
+        let focus =
+            FocusReturn::capture_with_wayland_display(Some(std::ffi::OsStr::new("wayland-0")));
+        assert!(!focus.restore_focus);
+        assert_eq!(focus.saved, None);
+        assert!(!focus.is_terminal());
     }
 
     #[test]

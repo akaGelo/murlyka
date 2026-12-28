@@ -29,3 +29,4 @@ toml = "1.2.3"
 ureq = "3.6.1"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 x11rb = { version = "0.13.2", default-features = false }
+zbus = { version = "5.19.1", default-features = false, features = ["async-io", "blocking-api"] }

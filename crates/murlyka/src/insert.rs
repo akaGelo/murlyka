@@ -1,26 +1,42 @@
 //! OS clipboard and keyboard adapters for inserting the final text.
 
+use std::path::PathBuf;
+
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 use murlyka_core::insert::{
     Clipboard, InsertError, POST_PASTE_WAIT, PRE_PASTE_WAIT, PasteKeys, prepare_text,
     restore_clipboard,
 };
+use murlyka_core::state::PasteShortcut as ConfigPasteShortcut;
 
-/// Keyboard shortcut used to paste the final text.
+#[cfg(target_os = "linux")]
+use crate::config;
+#[cfg(target_os = "linux")]
+use crate::wayland::{PortalError, WaylandSession};
+
+/// Keyboard shortcut used to paste the final text through `enigo`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PasteShortcut {
+enum TargetShortcut {
     /// Ctrl+V on Linux/Windows, Cmd+V on macOS.
     Default,
     /// Ctrl+Shift+V for terminal targets on Linux/Windows; Cmd+V on macOS.
     Terminal,
 }
 
-impl PasteShortcut {
+impl TargetShortcut {
     fn for_target(terminal: bool) -> Self {
         if terminal {
             Self::Terminal
         } else {
             Self::Default
+        }
+    }
+
+    /// Maps the configured Wayland shortcut onto the `enigo` fallback.
+    fn from_config(shortcut: ConfigPasteShortcut) -> Self {
+        match shortcut {
+            ConfigPasteShortcut::CtrlV => Self::Default,
+            ConfigPasteShortcut::CtrlShiftV => Self::Terminal,
         }
     }
 
@@ -42,61 +58,74 @@ impl PasteShortcut {
     }
 }
 
+/// Everything insertion preparation needs to choose the input injector.
+pub struct InsertionContext {
+    /// The remembered target looks like a terminal (Linux X11 / Windows).
+    pub terminal: bool,
+    /// The session runs on Wayland; paste goes through the portal.
+    pub wayland: bool,
+    /// Configured Wayland paste shortcut.
+    pub paste_shortcut: ConfigPasteShortcut,
+    /// Stored portal restore token, if any.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "used only by the Linux portal injector")
+    )]
+    pub restore_token: Option<String>,
+    /// Config directory for persisting a new portal restore token.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "used only by the Linux portal injector")
+    )]
+    pub config_dir: PathBuf,
+}
+
 /// Clipboard text, input injector and saved clipboard state captured before
 /// the window hides.
 pub struct PreparedInsertion {
     clipboard: ArboardClipboard,
-    keys: EnigoKeys,
+    keys: Injector,
     previous: Option<String>,
+    restore_on_drop: bool,
 }
 
 impl PreparedInsertion {
     /// Saves the current clipboard text, puts `text` on the clipboard and opens
-    /// the input injector for the target kind.
+    /// the input injector for the target.
     ///
-    /// `terminal` selects Ctrl+Shift+V on Linux/Windows; other targets keep
-    /// Ctrl+V and macOS always uses Cmd+V.
-    ///
-    /// Runs on the foreground thread while the window is still visible so any
-    /// failure can be shown instead of hiding the window. When the injector
-    /// cannot be created, the saved clipboard text is restored before the error
-    /// is returned.
+    /// In a Wayland session the injector is the portal virtual keyboard unless
+    /// the portal has no RemoteDesktop interface, in which case XTEST is used.
+    /// When the injector cannot be created, the clipboard is left untouched.
     ///
     /// # Errors
     ///
     /// Returns [`InsertError::ClipboardUnavailable`] when the clipboard cannot
     /// be opened or read, [`InsertError::ClipboardWriteFailed`] when `text`
     /// cannot be placed on it, and [`InsertError::InputUnavailable`] when
-    /// synthetic input is unavailable.
-    pub fn prepare(text: &str, terminal: bool) -> Result<Self, InsertError> {
+    /// synthetic input is unavailable or the portal session is denied.
+    pub fn prepare(text: &str, context: &InsertionContext) -> Result<Self, InsertError> {
+        let keys = open_injector(context)?;
         let mut clipboard = ArboardClipboard::open()?;
         let previous = prepare_text(&mut clipboard, text)?;
-        let keys = match Enigo::new(&Settings::default()) {
-            Ok(inner) => EnigoKeys {
-                inner,
-                shortcut: PasteShortcut::for_target(terminal),
-            },
-            Err(_) => {
-                restore_clipboard(&mut clipboard, previous);
-                return Err(InsertError::InputUnavailable);
-            }
-        };
         Ok(Self {
             clipboard,
             keys,
             previous,
+            restore_on_drop: true,
         })
     }
 
     /// Runs the timed paste sequence on GPUI timers and restores the clipboard.
     ///
     /// The clipboard is restored even when the paste fails; the paste error is
-    /// returned afterwards. Mirrors `murlyka_core::insert::finish_insertion`.
+    /// returned afterwards. A Wayland portal session is closed after the
+    /// clipboard handover wait. Mirrors `murlyka_core::insert::finish_insertion`.
     pub async fn finish(mut self, executor: &gpui::BackgroundExecutor) -> Result<(), InsertError> {
         executor.timer(PRE_PASTE_WAIT).await;
         let paste = self.keys.send_paste();
         executor.timer(POST_PASTE_WAIT).await;
         let previous = self.previous.take();
+        self.restore_on_drop = false;
         restore_clipboard(&mut self.clipboard, previous);
         // On X11 the clipboard belongs to this process; give a clipboard
         // manager time to take the restored text before the process exits.
@@ -104,7 +133,86 @@ impl PreparedInsertion {
         executor
             .timer(murlyka_core::insert::CLIPBOARD_HANDOVER_WAIT)
             .await;
+        self.keys.close();
         paste
+    }
+}
+
+impl Drop for PreparedInsertion {
+    fn drop(&mut self) {
+        // Cancelling while preparation or paste is in flight must not leave
+        // the transcript on the clipboard.
+        if self.restore_on_drop {
+            restore_clipboard(&mut self.clipboard, self.previous.take());
+        }
+    }
+}
+
+fn open_injector(context: &InsertionContext) -> Result<Injector, InsertError> {
+    #[cfg(target_os = "linux")]
+    if context.wayland {
+        match connect_wayland(context) {
+            Ok(keys) => return Ok(Injector::Wayland(keys)),
+            Err(PortalError::InterfaceUnavailable) => {
+                // Without RemoteDesktop, enigo/XTEST still reaches XWayland
+                // applications.
+            }
+            Err(error) => {
+                eprintln!("murlyka: inserting text: Wayland portal: {error}");
+                return Err(InsertError::InputUnavailable);
+            }
+        }
+    }
+    let inner = Enigo::new(&Settings::default()).map_err(|_| InsertError::InputUnavailable)?;
+    let shortcut = if cfg!(target_os = "linux") && context.wayland {
+        TargetShortcut::from_config(context.paste_shortcut)
+    } else {
+        TargetShortcut::for_target(context.terminal)
+    };
+    Ok(Injector::Enigo(Box::new(EnigoKeys { inner, shortcut })))
+}
+
+#[cfg(target_os = "linux")]
+fn connect_wayland(context: &InsertionContext) -> Result<WaylandKeys, PortalError> {
+    let config_dir = context.config_dir.clone();
+    let session = WaylandSession::connect(context.restore_token.as_deref(), move |token| {
+        if let Err(error) = config::set_wayland_restore_token(&config_dir, Some(token)) {
+            eprintln!("murlyka: saving config: {error:#}");
+        }
+    })?;
+    Ok(WaylandKeys {
+        session,
+        shortcut: context.paste_shortcut,
+    })
+}
+
+#[cfg(target_os = "linux")]
+struct WaylandKeys {
+    session: WaylandSession,
+    shortcut: ConfigPasteShortcut,
+}
+
+enum Injector {
+    Enigo(Box<EnigoKeys>),
+    #[cfg(target_os = "linux")]
+    Wayland(WaylandKeys),
+}
+
+impl Injector {
+    fn send_paste(&mut self) -> Result<(), InsertError> {
+        match self {
+            Self::Enigo(keys) => PasteKeys::send_paste(keys.as_mut()),
+            #[cfg(target_os = "linux")]
+            Self::Wayland(keys) => keys.session.paste(keys.shortcut),
+        }
+    }
+
+    fn close(&self) {
+        match self {
+            Self::Enigo(_) => {}
+            #[cfg(target_os = "linux")]
+            Self::Wayland(keys) => keys.session.close(),
+        }
     }
 }
 
@@ -153,7 +261,7 @@ impl Clipboard for ArboardClipboard {
 
 struct EnigoKeys {
     inner: Enigo,
-    shortcut: PasteShortcut,
+    shortcut: TargetShortcut,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,25 +340,37 @@ mod tests {
         #[cfg(target_os = "macos")]
         {
             assert_eq!(
-                PasteShortcut::for_target(true).modifiers(),
+                TargetShortcut::for_target(true).modifiers(),
                 &[Key::Meta][..]
             );
             assert_eq!(
-                PasteShortcut::for_target(false).modifiers(),
+                TargetShortcut::for_target(false).modifiers(),
                 &[Key::Meta][..]
             );
         }
         #[cfg(not(target_os = "macos"))]
         {
             assert_eq!(
-                PasteShortcut::for_target(true).modifiers(),
+                TargetShortcut::for_target(true).modifiers(),
                 &[Key::Control, Key::Shift][..]
             );
             assert_eq!(
-                PasteShortcut::for_target(false).modifiers(),
+                TargetShortcut::for_target(false).modifiers(),
                 &[Key::Control][..]
             );
         }
+    }
+
+    #[test]
+    fn configured_wayland_shortcut_maps_to_target_shortcut() {
+        assert_eq!(
+            TargetShortcut::from_config(ConfigPasteShortcut::CtrlV),
+            TargetShortcut::Default
+        );
+        assert_eq!(
+            TargetShortcut::from_config(ConfigPasteShortcut::CtrlShiftV),
+            TargetShortcut::Terminal
+        );
     }
 
     fn run_failing(
