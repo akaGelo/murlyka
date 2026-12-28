@@ -68,7 +68,7 @@ curl -fsSL https://raw.githubusercontent.com/akaGelo/murlyka/main/scripts/instal
 `murlyka-x86_64-unknown-linux-gnu.tar.gz` и `SHA256SUMS`, сверяет SHA256,
 распаковывает всё в `~/.local/lib/murlyka/` и создаёт симлинк
 `~/.local/bin/murlyka -> ../lib/murlyka/murlyka`. В конце печатается
-установленная версия (`murlyka 0.1.0`). Если `~/.local/bin` нет в `PATH`:
+установленная версия (`murlyka 0.1.1`). Если `~/.local/bin` нет в `PATH`:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -282,7 +282,7 @@ Command or Action; имя `Murlyka`, команда `~/.local/bin/murlyka`, на
 
 ## Ручной чек-лист
 
-1. `murlyka --version` печатает `murlyka 0.1.0` и не требует `LD_LIBRARY_PATH`.
+1. `murlyka --version` печатает `murlyka 0.1.1` и не требует `LD_LIBRARY_PATH`.
 2. Первый запуск без модели показывает загрузку в МБ и процентах, затем
    «Знакомство» и кнопку «Попробовать».
 3. Хоткей открывает окно 408×468; статус меняется с «просыпаюсь» на
