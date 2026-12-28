@@ -19,4 +19,4 @@
 
 ## 4. Coordinator
 
-- [ ] 4.1 PR CI green (check matrix ubuntu/windows/macos, openspec, deny; update `deny.toml` if new licenses require), squash-merge, archive the change.
+- [x] 4.1 PR CI green (check matrix ubuntu/windows/macos, openspec, deny; update `deny.toml` if new licenses require), squash-merge, archive the change.
