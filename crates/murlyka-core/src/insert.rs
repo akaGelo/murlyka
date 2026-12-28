@@ -10,6 +10,53 @@ pub const POST_PASTE_WAIT: Duration = Duration::from_millis(500);
 /// manager can take the contents before the process exits.
 pub const CLIPBOARD_HANDOVER_WAIT: Duration = Duration::from_millis(150);
 
+/// Terminal identifiers too short or ambiguous for substring matching.
+const TERMINAL_IDENTIFIERS: &[&str] = &[
+    "foot",
+    "footclient",
+    "st",
+    "hyper",
+    "kgx",
+    "org.gnome.console",
+    "terminator",
+    "tilix",
+];
+
+/// Distinctive parts of known terminal identifiers and window classes.
+const TERMINAL_IDENTIFIER_PARTS: &[&str] = &[
+    "herdr",
+    "kitty",
+    "xterm",
+    "alacritty",
+    "wezterm",
+    "ghostty",
+    "konsole",
+    "rxvt",
+    "st-",
+    "terminal",
+    "cascadia_hosting_window_class",
+    "consolewindowclass",
+    "mintty",
+    "putty",
+    "iterm2",
+];
+
+/// Returns whether `identifier` names a terminal application or window class.
+///
+/// `identifier` can be an X11 `WM_CLASS` value, a Windows window class, or a
+/// macOS bundle identifier/localized application name. Matching trims
+/// whitespace and ignores ASCII case.
+pub fn is_terminal_identifier(identifier: &str) -> bool {
+    let normalized = identifier.trim().to_ascii_lowercase();
+    if normalized.is_empty() {
+        return false;
+    }
+    TERMINAL_IDENTIFIERS.contains(&normalized.as_str())
+        || TERMINAL_IDENTIFIER_PARTS
+            .iter()
+            .any(|part| normalized.contains(part))
+}
+
 /// Why insertion could not be prepared or performed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InsertError {
@@ -39,7 +86,8 @@ pub trait Clipboard {
 
 /// Paste shortcut adapter.
 pub trait PasteKeys {
-    /// Sends Ctrl+V (Cmd+V on macOS) to the focused window.
+    /// Sends the paste shortcut to the focused window: Ctrl+V, Ctrl+Shift+V for
+    /// terminal targets on Linux/Windows, or Cmd+V on macOS.
     fn send_paste(&mut self) -> Result<(), InsertError>;
 }
 
@@ -322,5 +370,58 @@ mod tests {
 
         let result = finish_insertion(&mut clipboard, &mut keys, previous, &mut sleeper);
         assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn classifies_known_terminal_identifiers() {
+        for identifier in [
+            "herdr-app",
+            "herdr",
+            "kitty",
+            "XTerm",
+            "Alacritty",
+            "org.wezfurlong.wezterm",
+            "Gnome-terminal",
+            "xfce4-terminal",
+            "konsole",
+            "foot",
+            "CASCADIA_HOSTING_WINDOW_CLASS",
+            "ConsoleWindowClass",
+            "com.apple.Terminal",
+            "com.googlecode.iterm2",
+            "  Foot  ",
+            "footclient",
+            "st",
+            "st-256color",
+            "Hyper",
+            "ghostty",
+            "urxvt",
+            "RXVT",
+            "mintty",
+            "PuTTY",
+            "org.gnome.Console",
+            "kgx",
+            "terminator",
+            "tilix",
+        ] {
+            assert!(is_terminal_identifier(identifier), "{identifier:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_non_terminal_identifiers() {
+        for identifier in [
+            "gedit",
+            "firefox",
+            "code",
+            "org.gnome.gedit",
+            "",
+            "  ",
+            "status",
+            "hypertext",
+            "footnote",
+        ] {
+            assert!(!is_terminal_identifier(identifier), "{identifier:?}");
+        }
     }
 }
