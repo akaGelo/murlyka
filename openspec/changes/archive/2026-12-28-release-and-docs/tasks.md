@@ -15,5 +15,5 @@
 
 ## 3. Coordinator
 
-- [ ] 3.1 PR CI green (check matrix, openspec, deny), squash-merge, archive the change.
+- [x] 3.1 PR CI green (check matrix, openspec, deny), squash-merge, archive the change.
 - [ ] 3.2 Push tag `v0.1.0`, watch the release workflow, verify the published assets and test the published install script; report status and then discuss cleanup + AUR.
