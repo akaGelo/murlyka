@@ -7,7 +7,7 @@ The single dictation window: frame, themes, screens and copy, keyboard controls,
 ## Requirements
 
 ### Requirement: Window frame and themes
-The app MUST show one undecorated 408×468 logical-pixel always-above popup window with a header (brand «мурлыка» and status chip) and, where the state allows, a footer (microphone chip, the paste-shortcut chip in Wayland sessions and key hints). It MUST provide «Тихий сад» (light) and «Тёплый вечер» (dark) themes chosen from the system appearance, with no settings screen, tray or second window.
+The app MUST show one undecorated 408×468 logical-pixel always-above popup window with a header (brand «мурлыка» and status chip) and, where the state allows, a footer (microphone chip and key hints). It MUST provide «Тихий сад» (light) and «Тёплый вечер» (dark) themes chosen from the system appearance, with no settings screen, tray or second window.
 
 #### Scenario: Light system appearance
 - **WHEN** the window opens with the system reporting a light appearance
@@ -23,10 +23,10 @@ The app MUST show one undecorated 408×468 logical-pixel always-above popup wind
 
 #### Scenario: Record view content
 - **WHEN** the session is recording
-- **THEN** the window shows the «черновик» label, an mm:ss timer, a wave, the live draft or placeholder, the Backspace hint, the microphone chip and the Enter/Space/Esc hints
+- **THEN** the window shows the «черновик» label, an mm:ss timer, a wave, the live draft or placeholder, the Backspace hint «Backspace — стереть · печатай, что не выговорить», the microphone chip and the Enter/Esc hints
 
 ### Requirement: Screens mirror session states
-The window MUST show exactly the screen matching the session state with the agreed copy, and MUST NOT show "inserted" or "closed" screens; when the session inserts or closes, the window hides, except that while insertion preparation is in flight the window stays on the finalizing screen until preparation succeeds, and an insertion preparation failure keeps the window visible with the insertion failure screen.
+The window MUST show exactly the screen matching the session state with the agreed copy, and MUST NOT show "inserted" or "closed" screens; when the session inserts or closes, the window hides, except that an insertion preparation failure keeps the window visible with the insertion failure screen.
 
 #### Scenario: Download screen
 - **WHEN** the session is in `download`
@@ -38,7 +38,7 @@ The window MUST show exactly the screen matching the session state with the agre
 
 #### Scenario: Welcome screen
 - **WHEN** the session is in `welcome`
-- **THEN** the window shows status «знакомимся», «знакомство», «Давай познакомимся», «Привет! Это Мурлыка — я слушаю тебя и бережно записываю каждое слово, а лишнее можно стереть с помощью Backspace.», the key line and «Попробовать»
+- **THEN** the window shows status «знакомимся», «знакомство», «Давай познакомимся», «Привет! Это Мурлыка — я слушаю тебя и бережно записываю каждое слово, а что не выговорить — можно напечатать: я не перестану слушать.», the key line «Enter — вставить · Esc — отмена» and «Попробовать»
 
 #### Scenario: Preparing and listening statuses
 - **WHEN** the session enters `record.preparing` and then `record.listening`
@@ -65,30 +65,50 @@ The window MUST show exactly the screen matching the session state with the agre
 - **THEN** the window hides or closes and no inserted or closed screen is shown
 
 ### Requirement: Keyboard controls while recording
-While recording, the window MUST map Enter and Space to a finish request, Backspace to deleting the last word of the live draft, and `.,!?;:` to appending the typed sign to a non-empty draft. Keys MUST work in English and Russian layouts; other keys and Control, Alt or platform shortcuts MUST be ignored.
+While recording, the window MUST map Enter to a finish request, Space to typing a space, Backspace to erasing the last typed character or recognized word, and any other printable character to appending it to the draft. Keys MUST work in English and Russian layouts with Shift; Control, Alt or platform shortcuts MUST be ignored. The window MUST NOT render a blinking cursor or caret; typed text appears at the draft end.
 
 #### Scenario: Backspace deletes the last word in the live draft
-- **WHEN** Backspace is pressed while recording with a non-empty draft
+- **WHEN** Backspace is pressed while recording with a non-empty draft ending with recognized speech
 - **THEN** the last word disappears from the draft without ending the session
+
+#### Scenario: Backspace erases typed characters
+- **WHEN** Backspace is pressed while recording with typed text at the end of the draft
+- **THEN** the last typed character disappears without ending the session
+
+#### Scenario: Typed characters work in a Russian layout
+- **WHEN** a printable letter key is pressed in a Russian keyboard layout while recording
+- **THEN** that letter is appended to the draft
 
 #### Scenario: Punctuation works in a Russian layout
 - **WHEN** a `.,!?;:` key is pressed in a Russian keyboard layout with a non-empty draft
 - **THEN** the sign is appended to the draft
 
+#### Scenario: Space types a space
+- **WHEN** Space is pressed while recording with a non-empty draft
+- **THEN** a space is typed into the draft, the session stays recording and no finish is requested
+
 #### Scenario: Enter finishes a non-empty draft
-- **WHEN** Enter or Space is pressed while recording with a non-empty draft
+- **WHEN** Enter is pressed while recording with a non-empty draft
 - **THEN** the session moves to `finalizing`
 
+#### Scenario: No blinking cursor
+- **WHEN** the recording screen shows typed text in the draft
+- **THEN** the draft is plain text with no blinking cursor or caret
+
 #### Scenario: Unknown key ignored
-- **WHEN** any other key without Control, Alt or platform modifiers is pressed while recording
+- **WHEN** a control key, a non-printable key or a key with Control, Alt or platform modifiers is pressed while recording
 - **THEN** the draft and session state are unchanged
 
 ### Requirement: Empty draft hint
-Enter or Space with an empty draft MUST keep the session in the recording state and briefly show the hint «пока пусто — скажи что-нибудь…», after which the normal placeholder returns.
+Enter with an empty draft MUST keep the session in the recording state and briefly show the hint «пока пусто — скажи что-нибудь…», after which the normal placeholder returns. Space with an empty draft MUST NOT finish or show the hint.
 
 #### Scenario: Empty draft finish is blocked
-- **WHEN** Enter or Space is pressed while the live draft is empty
+- **WHEN** Enter is pressed while the live draft is empty
 - **THEN** the session stays recording and the hint «пока пусто — скажи что-нибудь…» appears
+
+#### Scenario: Space on empty draft changes nothing
+- **WHEN** Space is pressed while the live draft is empty
+- **THEN** the session stays recording, the normal placeholder remains and no empty-draft hint is shown
 
 #### Scenario: Hint expires
 - **WHEN** the hint time passes without a draft edit
