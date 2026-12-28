@@ -1,0 +1,184 @@
+# Spec Delta
+
+## Purpose
+The single dictation window: frame, themes, screens and copy, keyboard controls, microphone picker and the session wiring that drives download, recording and recognition in the window.
+
+## ADDED Requirements
+
+### Requirement: Window frame and themes
+The app MUST show one undecorated 408×468 logical-pixel always-above popup window with a header (brand «мурлыка» and status chip) and, where the state allows, a footer (microphone chip and key hints). It MUST provide «Тихий сад» (light) and «Тёплый вечер» (dark) themes chosen from the system appearance, with no settings screen, tray or second window.
+
+#### Scenario: Light system appearance
+- **WHEN** the window opens with the system reporting a light appearance
+- **THEN** it uses the light «Тихий сад» palette
+
+#### Scenario: Dark system appearance
+- **WHEN** the window opens with the system reporting a dark appearance
+- **THEN** it uses the dark «Тёплый вечер» palette
+
+#### Scenario: Window geometry
+- **WHEN** the window opens
+- **THEN** its logical content size is 408×468 and it is not tiled or decorated
+
+#### Scenario: Record view content
+- **WHEN** the session is recording
+- **THEN** the window shows the «черновик» label, an mm:ss timer, a wave, the live draft or placeholder, the Backspace hint, the microphone chip and the Enter/Space/Esc hints
+
+### Requirement: Screens mirror session states
+The window MUST show exactly the screen matching the session state with the agreed copy, and MUST NOT show "inserted" or "closed" screens; when the session inserts or closes, the window hides.
+
+#### Scenario: Download screen
+- **WHEN** the session is in `download`
+- **THEN** the window shows «первый запуск», «Учусь слушать», «Скачиваю слух для распознавания: модель GigaAM-v4, 259 МБ. Один раз — дальше всё локально.», a progress bar, downloaded megabytes and percent, and the note «можно не смотреть — я мурлыкну, когда буду готова»
+
+#### Scenario: Download failure screen
+- **WHEN** the download or verification fails
+- **THEN** the window shows status «осечка», «Слух не скачался», «Не удалось загрузить модель GigaAM-v4. Проверь соединение — и попробуем ещё раз.» and «Попробовать снова»
+
+#### Scenario: Welcome screen
+- **WHEN** the session is in `welcome`
+- **THEN** the window shows status «знакомимся», «знакомство», «Давай познакомимся», «Привет! Это Мурлыка — я слушаю тебя и бережно записываю каждое слово, а лишнее можно стереть с помощью Backspace.», the key line and «Попробовать»
+
+#### Scenario: Preparing and listening statuses
+- **WHEN** the session enters `record.preparing` and then `record.listening`
+- **THEN** the status chip shows «просыпаюсь» and then «слушаю», and the empty-draft placeholder changes from «просыпаюсь…» to «скажи что-нибудь…»
+
+#### Scenario: Finalizing screen
+- **WHEN** the session enters `finalizing`
+- **THEN** the status chip shows «собираю слова…» and the key hints are hidden
+
+#### Scenario: No-mic screen
+- **WHEN** the session enters `no-mic`
+- **THEN** the window shows status «тишина», «Не слышу микрофон», «Проверь доступ в системе или выбери другой микрофон — я подожду.», «Выбрать микрофон», «Повторить» and the Esc hint
+
+#### Scenario: Error screen
+- **WHEN** the session enters `error`
+- **THEN** the window shows status «осечка», «Слух не скачался», «Не удалось загрузить модель GigaAM-v4. Проверь соединение — и попробуем ещё раз.» and «Попробовать снова»
+
+#### Scenario: No inserted or closed screen
+- **WHEN** the session reaches `inserting` or `closed`
+- **THEN** the window hides or closes and no inserted or closed screen is shown
+
+### Requirement: Keyboard controls while recording
+While recording, the window MUST map Enter and Space to a finish request, Backspace to deleting the last word of the live draft, and `.,!?;:` to appending the typed sign to a non-empty draft. Keys MUST work in English and Russian layouts; other keys and Control, Alt or platform shortcuts MUST be ignored.
+
+#### Scenario: Backspace deletes the last word in the live draft
+- **WHEN** Backspace is pressed while recording with a non-empty draft
+- **THEN** the last word disappears from the draft without ending the session
+
+#### Scenario: Punctuation works in a Russian layout
+- **WHEN** a `.,!?;:` key is pressed in a Russian keyboard layout with a non-empty draft
+- **THEN** the sign is appended to the draft
+
+#### Scenario: Enter finishes a non-empty draft
+- **WHEN** Enter or Space is pressed while recording with a non-empty draft
+- **THEN** the session moves to `finalizing`
+
+#### Scenario: Unknown key ignored
+- **WHEN** any other key without Control, Alt or platform modifiers is pressed while recording
+- **THEN** the draft and session state are unchanged
+
+### Requirement: Empty draft hint
+Enter or Space with an empty draft MUST keep the session in the recording state and briefly show the hint «пока пусто — скажи что-нибудь…», after which the normal placeholder returns.
+
+#### Scenario: Empty draft finish is blocked
+- **WHEN** Enter or Space is pressed while the live draft is empty
+- **THEN** the session stays recording and the hint «пока пусто — скажи что-нибудь…» appears
+
+#### Scenario: Hint expires
+- **WHEN** the hint time passes without a draft edit
+- **THEN** the placeholder returns to the phase default
+
+### Requirement: Esc behavior
+Esc MUST close the microphone popover first when it is open. Otherwise Esc MUST cancel the session from every non-closed screen, closing the window without inserting text.
+
+#### Scenario: Esc closes the microphone popover first
+- **WHEN** the microphone popover is open and Esc is pressed
+- **THEN** the popover closes and the session continues
+
+#### Scenario: Esc cancels the session
+- **WHEN** Esc is pressed with no popover open in any non-closed state
+- **THEN** the session cancels and the window closes without inserting text
+
+### Requirement: Microphone chip and popover
+The footer microphone chip MUST show the active input device label — the stored choice when that device exists, otherwise the system default. Pressing it MUST open the popover «откуда слушать?» with operating-system device names, disambiguated labels, default and selected markers, a close control and «Не вижу микрофон».
+
+#### Scenario: Active device shown
+- **WHEN** a stored microphone identifier matches an available device
+- **THEN** the microphone chip shows that device's label
+
+#### Scenario: Popover lists devices
+- **WHEN** the microphone chip is pressed
+- **THEN** the popover opens with the device labels, the default marker and the selected device marked
+
+#### Scenario: "Не вижу микрофон" enters no-mic
+- **WHEN** «Не вижу микрофон» is selected in the popover
+- **THEN** the session enters `no-mic`
+
+### Requirement: Microphone choice and retry
+Choosing a device in the popover MUST persist its identifier as `microphone` in `config.toml` and restart capture: from `no-mic` it enters `record.preparing`, during recording it keeps the session state and draft, and a capture failure enters `no-mic`. «Повторить» in `no-mic` MUST restart capture and enter `record.preparing`.
+
+#### Scenario: Chosen device is persisted and started
+- **WHEN** a device is chosen in the popover
+- **THEN** its identifier is saved to `config.toml` and capture restarts with that device
+
+#### Scenario: Choosing a microphone during recording keeps the draft
+- **WHEN** another device is chosen while the session is in a recording state
+- **THEN** capture restarts with the new device and the current state and draft are kept
+
+#### Scenario: No-mic choice enters preparing
+- **WHEN** a device is chosen from the `no-mic` screen
+- **THEN** the session enters `record.preparing` with that device
+
+#### Scenario: Retry restarts capture
+- **WHEN** «Повторить» is pressed on the `no-mic` screen
+- **THEN** capture restarts with the stored or default device and the session enters `record.preparing`
+
+### Requirement: Startup and download wiring
+Launching the app MUST open the window in the lifecycle startup state instead of exiting. Model download MUST run in the background with progress and retry; verified completion MUST enter `welcome` or `record.preparing` according to `intro_seen`, and «Попробовать» MUST persist `intro_seen = true`.
+
+#### Scenario: Startup opens the window
+- **WHEN** the app starts with or without the model and with either intro flag value
+- **THEN** the window opens in the matching startup state (`download`, `welcome` or `record.preparing`) instead of exiting immediately
+
+#### Scenario: Download progress and retry
+- **WHEN** the model is missing
+- **THEN** download runs in the background, progress updates in the window, failure shows the retry screen and retrying restarts the download
+
+#### Scenario: Welcome starts recording once
+- **WHEN** «Попробовать» is pressed
+- **THEN** `intro_seen = true` is persisted and the session enters `record.preparing`
+
+### Requirement: Recording wiring
+Entering `record.preparing` MUST start microphone capture immediately and load the model in parallel. Early audio MUST be buffered in memory and fed to recognition in capture order; partial text MUST update the live draft through `DraftEditor`; a model load failure MUST enter `error`, and retry MUST return to `download`.
+
+#### Scenario: Capture starts while the model loads
+- **WHEN** the session enters `record.preparing`
+- **THEN** microphone capture starts before the model is ready and the model loads in parallel
+
+#### Scenario: Early audio is recognized in order
+- **WHEN** speech is captured before the model becomes ready
+- **THEN** the buffered audio is fed to recognition before live audio and the draft shows its words
+
+#### Scenario: Live draft updates
+- **WHEN** the recognizer reports a new cumulative partial while listening
+- **THEN** the live draft updates through `DraftEditor`
+
+#### Scenario: Model load failure and retry
+- **WHEN** the model fails to load
+- **THEN** the session enters `error` and retry returns to `download`
+
+### Requirement: Finishing, cancel and privacy
+Finishing MUST stop capture, flush remaining audio through recognition, apply the final text, hide the window and exit the process successfully. Cancelling MUST close the window and exit successfully without inserting text. Audio and recognized text MUST NOT be written to disk or logs, and model memory MUST be released on exit.
+
+#### Scenario: Finishing hides the window and exits
+- **WHEN** the final text is ready after Enter or Space
+- **THEN** the window hides and the process exits with success
+
+#### Scenario: Cancel exits without inserting
+- **WHEN** Esc cancels the session
+- **THEN** the window closes, the process exits with success and no text is inserted
+
+#### Scenario: Nothing persisted and no stray network
+- **WHEN** a recording session with recognition runs
+- **THEN** no audio or transcript is written to disk or logs and no network request is made
