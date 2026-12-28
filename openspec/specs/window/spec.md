@@ -26,7 +26,7 @@ The app MUST show one undecorated 408×468 logical-pixel always-above popup wind
 - **THEN** the window shows the «черновик» label, an mm:ss timer, a wave, the live draft or placeholder, the Backspace hint, the microphone chip and the Enter/Space/Esc hints
 
 ### Requirement: Screens mirror session states
-The window MUST show exactly the screen matching the session state with the agreed copy, and MUST NOT show "inserted" or "closed" screens; when the session inserts or closes, the window hides.
+The window MUST show exactly the screen matching the session state with the agreed copy, and MUST NOT show "inserted" or "closed" screens; when the session inserts or closes, the window hides, except that an insertion preparation failure keeps the window visible with the insertion failure screen.
 
 #### Scenario: Download screen
 - **WHEN** the session is in `download`
@@ -56,8 +56,12 @@ The window MUST show exactly the screen matching the session state with the agre
 - **WHEN** the session enters `error`
 - **THEN** the window shows status «осечка», «Слух не скачался», «Не удалось загрузить модель GigaAM-v4. Проверь соединение — и попробуем ещё раз.» and «Попробовать снова»
 
+#### Scenario: Insertion failure screen
+- **WHEN** the final text is ready but insertion preparation fails
+- **THEN** the window stays visible with status «осечка», «Не получилось вставить», «Проверь доступ к буферу обмена и разрешение на управление вводом (Accessibility / Input Monitoring на macOS) — и попробуем ещё раз.», «Попробовать снова» and an Esc hint
+
 #### Scenario: No inserted or closed screen
-- **WHEN** the session reaches `inserting` or `closed`
+- **WHEN** insertion was prepared successfully or the session is closed
 - **THEN** the window hides or closes and no inserted or closed screen is shown
 
 ### Requirement: Keyboard controls while recording
@@ -185,7 +189,7 @@ Finishing MUST stop capture, flush remaining audio through recognition, apply th
 - **THEN** no audio or transcript is written to disk or logs and no network request is made
 
 ### Requirement: Focus returns on close
-On X11 the app MUST remember which window had input focus before the murlyka window took it and MUST return focus to that window when the window closes or hides, so the keyboard keeps working after Esc, finish or an exit. If that window is gone, focus MUST fall back to a usable X state (pointer root), never to no window. Other platforms MUST rely on native focus handling.
+Before the dictation window takes input focus the app MUST remember the previously focused window on X11, Windows and macOS, and MUST return focus to it when the window closes, hides or inserts text, so the keyboard keeps working after Esc, finish or an exit. If the window is gone, focus MUST fall back to a usable state (pointer root on X11).
 
 #### Scenario: Esc returns focus
 - **WHEN** Esc cancels the session while the murlyka window holds X11 focus
@@ -200,8 +204,8 @@ On X11 the app MUST remember which window had input focus before the murlyka win
 - **THEN** X11 reverts focus to pointer root instead of no window, so a window under the pointer receives keys
 
 #### Scenario: Other platforms use native focus
-- **WHEN** the window closes on Windows or macOS
-- **THEN** focus is handled by the native window manager and the X11 helper is a no-op
+- **WHEN** the window opens over a focused application on Windows or macOS and later closes or inserts text
+- **THEN** the foreground window or frontmost application is remembered before showing and reactivated with native APIs before pasting, and the X11 helper is not used there
 
 ### Requirement: Reliable initial focus
 The app MUST keep requesting X11 keyboard focus for the popup on each tick until X11 accepts the request after the window is mapped, and MUST NOT take focus again once it has been acquired.
