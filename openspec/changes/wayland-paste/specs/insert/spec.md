@@ -1,0 +1,81 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Wayland paste uses the RemoteDesktop portal
+In a Wayland session the app MUST send the paste shortcut through the xdg-desktop-portal RemoteDesktop virtual keyboard (`NotifyKeyboardKeycode`, evdev keycodes), requesting a persistent keyboard session (`persist_mode = 2`), reusing the stored `restore_token` from `config.toml`, saving a new token, and closing the portal session before exit. When the portal has no RemoteDesktop interface, insertion MUST fall back to XTEST.
+
+#### Scenario: First Wayland insertion requests permission
+- **WHEN** no stored restore token exists and the final text is ready
+- **THEN** the window stays visible while the portal permission dialog is answered and the granted restore token is written to `config.toml`
+
+#### Scenario: Later insertions reuse the token
+- **WHEN** a stored restore token is accepted by the portal
+- **THEN** no permission dialog is shown and the paste shortcut is sent through the portal session
+
+#### Scenario: Portal session is closed after paste
+- **WHEN** insertion finishes in a Wayland session
+- **THEN** the portal session is closed before the process exits
+
+#### Scenario: Portal without RemoteDesktop falls back to XTEST
+- **WHEN** the session's portal does not expose the RemoteDesktop interface
+- **THEN** insertion uses the existing XTEST injector
+
+### Requirement: Wayland paste shortcut choice
+In a Wayland session the paste shortcut MUST come from `paste_shortcut` in `config.toml`: `ctrl_v` (default) or `ctrl_shift_v`. Other platforms MUST ignore `paste_shortcut` and keep automatic target classification.
+
+#### Scenario: Default Ctrl+V in a Wayland session
+- **WHEN** `paste_shortcut` is absent and the session is Wayland
+- **THEN** insertion sends Ctrl+V
+
+#### Scenario: Ctrl+Shift+V for native terminals
+- **WHEN** `paste_shortcut` is `ctrl_shift_v` in a Wayland session
+- **THEN** insertion sends Ctrl+Shift+V, for example into ptyxis or xfce4-terminal
+
+#### Scenario: Other platforms keep classification
+- **WHEN** the session is not Wayland
+- **THEN** `paste_shortcut` does not change the `WM_CLASS`/window class/application classification
+
+## MODIFIED Requirements
+
+### Requirement: Insertion failure is shown
+If insertion cannot be prepared — clipboard unavailable or unwritable, input simulation unavailable such as missing macOS Accessibility/Input Monitoring, or a denied Wayland RemoteDesktop session — the app MUST keep the window visible and show an insertion failure screen with a retry action and an Esc close hint, without crashing.
+
+#### Scenario: Clipboard preparation fails
+- **WHEN** the clipboard cannot be created, read or written
+- **THEN** the window stays visible with status «осечка», title «Не получилось вставить», explanation «Проверь доступ к буферу обмена и разрешение на управление вводом (Accessibility / Input Monitoring на macOS) — и попробуем ещё раз.», «Попробовать снова» and an Esc hint
+
+#### Scenario: Input simulation is unavailable
+- **WHEN** the keyboard injector cannot be created, for example because macOS accessibility permission is missing
+- **THEN** the window shows the same insertion failure screen and does not crash
+
+#### Scenario: Wayland portal permission denied
+- **WHEN** the RemoteDesktop session cannot be started or the permission dialog is declined on Wayland
+- **THEN** the window shows the same insertion failure screen and «Попробовать снова» requests the portal session again
+
+### Requirement: Terminal targets use Ctrl+Shift+V
+On Linux X11 and Windows, when the remembered target belongs to a terminal application (for example Herdr App, kitty, xterm, Alacritty, WezTerm, foot, GNOME Terminal or Konsole), insertion MUST send Ctrl+Shift+V instead of Ctrl+V. Non-terminal targets MUST keep Ctrl+V, macOS MUST keep Cmd+V, and targets without a known class MUST use the default shortcut; in a Wayland session the shortcut comes from `paste_shortcut` instead.
+
+#### Scenario: Herdr App terminal target
+- **WHEN** the remembered target window is Herdr App (`herdr-app`)
+- **THEN** insertion sends Ctrl+Shift+V, which Herdr App binds to `terminal.paste`
+
+#### Scenario: Known Linux terminal target
+- **WHEN** the remembered X11 target has a terminal `WM_CLASS` such as `kitty`, `xterm` or `Alacritty`
+- **THEN** insertion sends Ctrl+Shift+V
+
+#### Scenario: Known Windows terminal target
+- **WHEN** the remembered Windows target has a terminal window class such as `CASCADIA_HOSTING_WINDOW_CLASS`, `ConsoleWindowClass` or `mintty`
+- **THEN** insertion sends Ctrl+Shift+V
+
+#### Scenario: Non-terminal target keeps Ctrl+V
+- **WHEN** the target is an editor or browser such as `gedit` or Firefox
+- **THEN** insertion sends Ctrl+V as before
+
+#### Scenario: macOS keeps Cmd+V
+- **WHEN** the target is a terminal on macOS
+- **THEN** insertion still sends Cmd+V
+
+#### Scenario: Unknown target uses default
+- **WHEN** the target identity cannot be determined
+- **THEN** insertion sends the default Ctrl+V (Cmd+V on macOS; in a Wayland session the `paste_shortcut` value)
