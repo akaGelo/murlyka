@@ -239,8 +239,6 @@ body[data-theme="strict"] {
 .app-window[data-state="finalizing"] .wave-bar { animation-play-state: paused; opacity: .2; transform: scaleY(.4); }
 .draft-area { position: relative; flex: 1; min-height: 0; }
 .draft { position: absolute; inset: 0; overflow-y: auto; padding: 5px 4px 2px 0; font-family: var(--font-draft); font-size: var(--draft-size); line-height: var(--draft-line); color: var(--text); white-space: pre-wrap; word-break: break-word; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
-.draft-text:not(:empty)::after { content: ""; display: inline-block; width: 1.5px; height: 1em; margin-left: 3px; vertical-align: -.14em; background: var(--accent); opacity: 0; }
-.app-window[data-state="record"] .view-record.is-live .draft-text:not(:empty)::after { opacity: 1; animation: blink 1.05s step-end infinite; }
 .draft-text.cut { animation: cut .18s ease; }
 .draft-placeholder { position: absolute; top: 8px; left: 0; right: 0; pointer-events: none; color: var(--muted-2); font-family: var(--font-draft); font-size: var(--draft-size); line-height: var(--draft-line); font-style: italic; }
 .draft-hint { flex: none; display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); font-size: 11px; opacity: .55; transition: opacity .2s ease; }
@@ -359,7 +357,6 @@ body[data-theme="strict"] .view .fine { font-family: var(--font-ui); font-style:
 body[data-theme="strict"] .draft-placeholder { font-style: normal; }
 
 @keyframes wave { from { transform: scaleY(.32); } to { transform: scaleY(1); } }
-@keyframes blink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: 0; } }
 @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.82); } }
 @keyframes breathe { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(1.018) translateY(-1px); } }
 @keyframes drift { from { transform: translate3d(0, 0, 0); opacity: .35; } to { transform: translate3d(16px, -22px, 0); opacity: .8; } }
@@ -460,7 +457,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
                   <div class="draft" id="draft"><span class="draft-text" id="draftText"></span></div>
                   <div class="draft-placeholder" id="draftPlaceholder">просыпаюсь…</div>
                 </div>
-                <div class="draft-hint"><kbd>Backspace</kbd><span>стереть последнее слово</span></div>
+                <div class="draft-hint"><kbd>Backspace</kbd><span>стереть · печатай, что не выговорить</span></div>
               </section>
 
               <section class="view view-center view-welcome" id="viewWelcome" hidden>
@@ -483,8 +480,8 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
                 </div>
                 <div class="kicker">знакомство</div>
                 <h2>Давай познакомимся</h2>
-                <p class="lead">Привет! Это Мурлыка — я слушаю тебя и бережно записываю каждое слово, а лишнее можно стереть с помощью Backspace.</p>
-                <p class="welcome-keys"><kbd>Enter</kbd> или <kbd>Space</kbd> — вставить · <kbd>Esc</kbd> — отмена</p>
+                <p class="lead">Привет! Это Мурлыка — я слушаю тебя и бережно записываю каждое слово, а что не выговорить — можно напечатать: я не перестану слушать.</p>
+                <p class="welcome-keys"><kbd>Enter</kbd> — вставить · <kbd>Esc</kbd> — отмена</p>
                 <div class="button-row">
                   <button type="button" class="btn btn-primary" id="welcomeStart">Попробовать</button>
                 </div>
@@ -564,7 +561,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
             <button type="button" data-lang="mix" aria-pressed="false">Mix</button>
           </div>
         </div>
-        <p class="panel-note">Язык в приложении не переключается — это выбор демо-фразы. Клавиши работают как в окне: <kbd>Backspace</kbd> — стереть слово, <kbd>Enter</kbd>/<kbd>Space</kbd> — вставить, <kbd>Esc</kbd> — отмена, знаки <code>.,!?;:</code> — дописать.</p>
+        <p class="panel-note">Язык в приложении не переключается — это выбор демо-фразы. Клавиши работают как в окне: любой печатный символ — напечатать (пробел — пробел), <kbd>Backspace</kbd> — стереть напечатанное или слово, <kbd>Enter</kbd> — вставить, <kbd>Esc</kbd> — отмена, знаки <code>.,!?;:</code> — дописать.</p>
       </section>
 
       <section class="panel-card panel-fine">
@@ -582,11 +579,11 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
 
   const PHRASES = {
     ru: [
-      "Привет! Это Мурлыка — я слушаю тебя и бережно записываю каждое слово, а лишнее можно стереть с помощью Backspace.",
+      "Привет! Это Мурлыка — я слушаю тебя и бережно записываю каждое слово, а что не выговорить — можно напечатать: я не перестану слушать.",
       "Утро начинается с тишины, тёплого чая и пары фраз, которые хочется сохранить."
     ],
     en: [
-      "Hello! This is Murlyka — I listen carefully and write every word down. Press Backspace to remove the last one.",
+      "Hello! This is Murlyka — I listen carefully and write every word down, and what's hard to say you can type: I won't stop listening.",
       "A quiet morning, warm tea, and a few words worth keeping."
     ],
     mix: [
@@ -618,6 +615,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     view: "record",
     phase: "prep",
     draft: "",
+    typedTail: 0,
     mic: MICS[0].name,
     micOpen: false,
     lang: "ru",
@@ -767,6 +765,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     } else {
       state.draft = state.draft.replace(/\s+$/, "") + " " + word;
     }
+    state.typedTail = 0;
     updateDraft();
   }
 
@@ -782,18 +781,54 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     });
   }
 
-  function removeLastWord() {
-    if (state.view !== "record" || !state.draft.trim()) return;
-    state.draft = state.draft.replace(/\s*\S+\s*$/, "").replace(/\s+$/, "");
-    updateDraft();
+  function flashCut() {
     els.draftText.classList.remove("cut");
     void els.draftText.offsetWidth;
     els.draftText.classList.add("cut");
   }
 
-  function addPunct(char) {
+  function removeLastWord() {
     if (state.view !== "record" || !state.draft.trim()) return;
-    state.draft = state.draft.replace(/\s+$/, "") + char;
+    state.draft = state.draft.replace(/\s*\S+\s*$/, "").replace(/\s+$/, "");
+    state.typedTail = 0;
+    updateDraft();
+    flashCut();
+  }
+
+  function backspace() {
+    if (state.view !== "record") return;
+    if (state.typedTail > 0 && state.draft.trim()) {
+      state.draft = state.draft.replace(/\s+$/, "");
+      state.draft = Array.from(state.draft).slice(0, -1).join("").replace(/\s+$/, "");
+      state.typedTail = Math.max(0, state.typedTail - 1);
+      updateDraft();
+      flashCut();
+      return;
+    }
+    removeLastWord();
+  }
+
+  function typeChar(char) {
+    if (state.view !== "record") return;
+    const signs = ".,!?;:";
+    if (signs.includes(char)) {
+      if (!state.draft.trim() || state.draft.endsWith(char)) return;
+      state.draft = state.draft.replace(/\s+$/, "") + char;
+      state.typedTail += 1;
+      updateDraft();
+      return;
+    }
+    if (char === " ") {
+      if (!state.draft.trim()) return;
+      state.draft += " ";
+      updateDraft();
+      return;
+    }
+    if (state.typedTail === 0 && state.draft && !/\s$/.test(state.draft) && /[\p{L}\p{N}]/u.test(char)) {
+      state.draft += " ";
+    }
+    state.draft += char;
+    state.typedTail += 1;
     updateDraft();
   }
 
@@ -816,6 +851,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     state.view = "record";
     state.phase = "prep";
     state.draft = "";
+    state.typedTail = 0;
     state.seconds = 0;
     els.appWindow.dataset.state = "record";
     showOnlyView("viewRecord");
@@ -1049,16 +1085,16 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     if (state.view === "record") {
       if (event.key === "Backspace") {
         event.preventDefault();
-        removeLastWord();
-      } else if (event.key === "Enter" || event.key === " ") {
+        backspace();
+      } else if (event.key === "Enter") {
         event.preventDefault();
         finalize();
       } else if (event.key === "Escape") {
         event.preventDefault();
         cancelSession();
-      } else if ([".", ",", "!", "?", ";", ":"].includes(event.key)) {
+      } else if (event.key.length === 1) {
         event.preventDefault();
-        addPunct(event.key);
+        typeChar(event.key);
       }
     } else if (state.view === "finalizing") {
       if (event.key === "Escape") {

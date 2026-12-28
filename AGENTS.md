@@ -3,7 +3,7 @@
 ## Project
 
 `murlyka` — local RU/EN dictation for Linux, Windows and macOS. An OS hotkey
-launches one binary: it records, shows a live draft, and on Enter/Space inserts
+launches one binary: it records, shows a live draft, and on Enter inserts
 the text into the previously focused window and exits. No settings, tray,
 history or cloud. Specs in `openspec/` are the source of truth.
 
@@ -52,8 +52,9 @@ All must pass before reporting a change done. CI runs the same gates plus
 
 History, dictionaries, LLM post-processing, cloud, multi-model, settings
 screen, tray, autostart, auto-update, telemetry, global hotkey registration,
-"inserted"/"closed" screens. Keys: Enter/Space finish, Esc cancels, Backspace
-deletes the last word, `.,!?;:` append to a non-empty draft.
+"inserted"/"closed" screens. Keys: Enter finishes, Esc cancels, Space and any
+printable character type into the draft, Backspace erases typed text then the
+last word, `.,!?;:` append signs to a non-empty draft.
 
 ## Gotchas
 

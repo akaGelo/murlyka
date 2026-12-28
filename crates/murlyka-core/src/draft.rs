@@ -1,15 +1,37 @@
-//! Live dictation draft: user deletions and inserted signs over the raw partial.
+//! Live dictation draft: user deletions and typed text over the raw partial.
 //!
 //! Deleted spans and insertions use character (Unicode scalar value) indices
 //! into the raw model text, so multi-byte Cyrillic text is never sliced by bytes.
+
+/// Kind of a user insertion: punctuation sign or typed text character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InsertKind {
+    /// Punctuation sign from `.,!?;:`: attached and deduplicated against model signs.
+    Sign,
+    /// Any other typed printable character, including space.
+    Text,
+}
+
+/// One user insertion anchored at a character offset in the raw model text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Insertion {
+    /// Character offset in [`DraftEditor::raw`] where the character attaches.
+    offset: usize,
+    /// Inserted character.
+    ch: char,
+    /// Whether the character is a punctuation sign or typed text.
+    kind: InsertKind,
+}
 
 /// Source of one visible draft character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
     /// Character at this character index in the raw model text.
     Raw(usize),
-    /// Sign at this index in [`DraftEditor::inserted`].
+    /// Character at this index in [`DraftEditor::inserted`].
     Ins(usize),
+    /// Synthetic separator space between recognized and typed text.
+    Sep,
 }
 
 /// Pure live-draft editor over the recognizer's cumulative partial text.
@@ -17,7 +39,7 @@ enum Source {
 pub struct DraftEditor {
     raw: String,
     deleted: Vec<(usize, usize)>,
-    inserted: Vec<(usize, char)>,
+    inserted: Vec<Insertion>,
 }
 
 impl DraftEditor {
@@ -40,7 +62,7 @@ impl DraftEditor {
         &self.raw
     }
 
-    /// Visible draft: raw text minus deletions plus insertions, trimmed at the end.
+    /// Visible draft: raw text minus deletions plus insertions, normalized.
     #[must_use]
     pub fn draft(&self) -> String {
         self.render().0
@@ -58,79 +80,73 @@ impl DraftEditor {
                     .iter()
                     .any(|&(start, end)| index >= start && index < end)
         });
-        raw_empty && self.inserted.iter().all(|&(_, ch)| ch.is_whitespace())
+        let raw_len = self.raw.chars().count();
+        raw_empty
+            && self
+                .inserted
+                .iter()
+                .all(|insertion| insertion.offset > raw_len || insertion.ch.is_whitespace())
     }
 
-    /// Deletes the last word of the visible draft, including attached signs.
+    /// Appends a typed character to the end of the visible draft.
     ///
-    /// Returns `false` when the draft has no non-whitespace character.
-    pub fn delete_last_word(&mut self) -> bool {
-        let (draft, mapping) = self.render();
-        let chars: Vec<char> = draft.chars().collect();
-        let end = chars.len();
-        let mut start = end;
-        while start > 0 && !chars[start - 1].is_whitespace() {
-            start -= 1;
-        }
-        if start == end {
+    /// Control characters are ignored. Punctuation signs (`.`, `,`, `!`, `?`,
+    /// `;`, `:`) are ignored on an empty draft or when repeated at the end; a
+    /// space is ignored on an empty draft. Returns whether the character was
+    /// added.
+    pub fn type_char(&mut self, ch: char) -> bool {
+        if ch.is_control() {
             return false;
         }
-        let Some(word) = mapping.get(start..end) else {
-            return false;
+        let kind = if is_sign(ch) {
+            InsertKind::Sign
+        } else {
+            InsertKind::Text
         };
-
-        let mut raw_min = usize::MAX;
-        let mut raw_max = 0;
-        let mut has_raw = false;
-        let mut ins_indices = Vec::new();
-        for &source in word {
-            match source {
-                Source::Raw(index) => {
-                    raw_min = raw_min.min(index);
-                    raw_max = raw_max.max(index);
-                    has_raw = true;
-                }
-                Source::Ins(index) => ins_indices.push(index),
-            }
-        }
-
-        if !ins_indices.is_empty() {
-            let inserted = std::mem::take(&mut self.inserted);
-            self.inserted = inserted
-                .into_iter()
-                .enumerate()
-                .filter(|(index, _)| !ins_indices.contains(index))
-                .map(|(_, entry)| entry)
-                .collect();
-        }
-        if has_raw {
-            self.add_deleted(raw_min, raw_max.saturating_add(1));
-        }
-        true
-    }
-
-    /// Appends a punctuation sign (`.`, `,`, `!`, `?`, `;` or `:`) to the draft.
-    ///
-    /// Returns `false` for other characters, an empty draft, or a draft that
-    /// already ends with the same sign.
-    pub fn add_sign(&mut self, sign: char) -> bool {
-        if !is_sign(sign) {
-            return false;
-        }
         let (draft, mapping) = self.render();
-        if draft.is_empty() || draft.ends_with(sign) {
+        if kind == InsertKind::Sign {
+            if draft.is_empty() || draft.ends_with(ch) {
+                return false;
+            }
+        } else if ch.is_whitespace() && draft.is_empty() {
             return false;
         }
         let offset = match mapping.last() {
-            None => return false,
-            Some(Source::Ins(index)) => match self.inserted.get(*index) {
-                Some(&(offset, _)) => offset,
-                None => return false,
-            },
-            Some(Source::Raw(index)) => index + 1,
+            Some(&Source::Ins(index)) => self
+                .inserted
+                .get(index)
+                .map_or_else(|| self.raw.chars().count(), |insertion| insertion.offset),
+            Some(&Source::Raw(index)) => index + 1,
+            Some(Source::Sep) | None => self.raw.chars().count(),
         };
-        self.inserted.push((offset, sign));
+        self.inserted.push(Insertion { offset, ch, kind });
         true
+    }
+
+    /// Erases the last typed character or recognized word at the draft end.
+    ///
+    /// Trailing typed whitespace is dropped first. When the last visible
+    /// character is typed, it is removed together with its hidden trailing
+    /// whitespace; when it is recognized text, the last word is deleted with
+    /// its punctuation as before. Returns `false` when nothing changed.
+    pub fn backspace(&mut self) -> bool {
+        let mut changed = self.drop_trailing_typed_whitespace();
+        let (draft, mapping) = self.render();
+        match mapping.last().copied() {
+            Some(Source::Ins(index)) => {
+                if index < self.inserted.len() {
+                    self.inserted.remove(index);
+                    changed = true;
+                }
+            }
+            Some(Source::Raw(_)) => {
+                if self.delete_last_word(&draft, &mapping) {
+                    changed = true;
+                }
+            }
+            Some(Source::Sep) | None => {}
+        }
+        changed
     }
 
     /// Reconciles a new cumulative partial with the user edits.
@@ -177,7 +193,8 @@ impl DraftEditor {
         self.draft()
     }
 
-    /// Moves a sign written inside an unfinished word past the completed word.
+    /// Moves insertions anchored at the end of an unfinished word past the
+    /// completed word.
     fn shift_end_insertions(&mut self, old: &[char], new: &[char]) {
         if self.inserted.is_empty() {
             return;
@@ -198,9 +215,9 @@ impl DraftEditor {
         while new.get(word_end).is_some_and(|ch| ch.is_alphanumeric()) {
             word_end += 1;
         }
-        for (offset, _) in &mut self.inserted {
-            if *offset == old.len() {
-                *offset = word_end;
+        for insertion in &mut self.inserted {
+            if insertion.offset == old.len() {
+                insertion.offset = word_end;
             }
         }
     }
@@ -235,15 +252,21 @@ impl DraftEditor {
             self.add_deleted(start, end);
         }
 
-        for (offset, _) in &mut self.inserted {
-            if *offset <= prefix {
+        for insertion in &mut self.inserted {
+            if insertion.offset <= prefix {
+                insertion.offset = snap_to_word_end(new, insertion.offset);
                 continue;
             }
-            if *offset >= old_mid_end && suffix > 0 {
-                *offset = shift(*offset);
+            let offset = if insertion.offset == old_len {
+                // Text anchored at the end of the old raw stays at the end of
+                // the revised raw instead of landing inside a rewritten word.
+                new_len
+            } else if insertion.offset >= old_mid_end && suffix > 0 {
+                shift(insertion.offset)
             } else {
-                *offset = (*offset).min(new_len);
-            }
+                insertion.offset.min(new_len)
+            };
+            insertion.offset = snap_to_word_end(new, offset);
         }
     }
 
@@ -273,22 +296,158 @@ impl DraftEditor {
         self.deleted = merged;
     }
 
-    /// Renders the draft text and the source of each visible character.
-    fn render(&self) -> (String, Vec<Source>) {
-        let items = self.visible_items();
-        let text: String = items.iter().map(|&(_, ch)| ch).collect();
-        let trimmed = text.trim_end();
-        let visible = trimmed.chars().count();
-        let mapping = items
-            .iter()
-            .take(visible)
-            .map(|&(source, _)| source)
+    /// Removes trailing typed whitespace hidden by the end trim.
+    ///
+    /// Whitespace insertions that come after the last visible non-whitespace
+    /// item are trailing, even when whitespace collapsing hid them.
+    fn drop_trailing_typed_whitespace(&mut self) -> bool {
+        let raw: Vec<char> = self.raw.chars().collect();
+        let mut deleted = vec![false; raw.len()];
+        for &(start, end) in &self.deleted {
+            let from = start.min(raw.len());
+            let to = end.min(raw.len());
+            if from < to
+                && let Some(flags) = deleted.get_mut(from..to)
+            {
+                flags.fill(true);
+            }
+        }
+        let mut insertions_at: Vec<Vec<usize>> = vec![Vec::new(); raw.len() + 1];
+        for (index, insertion) in self.inserted.iter().enumerate() {
+            if let Some(bucket) = insertions_at.get_mut(insertion.offset) {
+                bucket.push(index);
+            }
+        }
+
+        let mut position = 0usize;
+        let mut last_non_whitespace = None;
+        let mut whitespace_insertions = Vec::new();
+        for index in 0..=raw.len() {
+            for &ins_index in &insertions_at[index] {
+                let Some(insertion) = self.inserted.get(ins_index) else {
+                    continue;
+                };
+                position += 1;
+                if insertion.ch.is_whitespace() {
+                    whitespace_insertions.push((position, ins_index, insertion.kind));
+                } else {
+                    last_non_whitespace = Some(position);
+                }
+            }
+            if index == raw.len() {
+                break;
+            }
+            if deleted[index] {
+                continue;
+            }
+            position += 1;
+            if !raw[index].is_whitespace() {
+                last_non_whitespace = Some(position);
+            }
+        }
+
+        let cutoff = last_non_whitespace.unwrap_or(0);
+        let mut drop: Vec<usize> = whitespace_insertions
+            .into_iter()
+            .filter(|&(at, _, kind)| at > cutoff && kind == InsertKind::Text)
+            .map(|(_, index, _)| index)
             .collect();
-        (trimmed.to_owned(), mapping)
+        if drop.is_empty() {
+            return false;
+        }
+        drop.sort_unstable();
+        let mut index = 0usize;
+        self.inserted.retain(|_| {
+            let keep = drop.binary_search(&index).is_err();
+            index += 1;
+            keep
+        });
+        true
     }
 
-    /// Walks the raw text once, applying deletions, insertions and whitespace collapsing.
-    fn visible_items(&self) -> Vec<(Source, char)> {
+    /// Deletes the last visible word of the draft including attached signs.
+    fn delete_last_word(&mut self, draft: &str, mapping: &[Source]) -> bool {
+        let chars: Vec<char> = draft.chars().collect();
+        let end = chars.len();
+        let mut start = end;
+        while start > 0 && !chars[start - 1].is_whitespace() {
+            start -= 1;
+        }
+        if start == end {
+            return false;
+        }
+        let Some(word) = mapping.get(start..end) else {
+            return false;
+        };
+
+        let mut raw_min = usize::MAX;
+        let mut raw_max = 0;
+        let mut has_raw = false;
+        let mut ins_indices = Vec::new();
+        for &source in word {
+            match source {
+                Source::Raw(index) => {
+                    raw_min = raw_min.min(index);
+                    raw_max = raw_max.max(index);
+                    has_raw = true;
+                }
+                Source::Ins(index) => ins_indices.push(index),
+                Source::Sep => {}
+            }
+        }
+        if has_raw {
+            // Drop hidden insertions, such as a model-deduplicated sign,
+            // anchored inside the deleted raw span so they cannot reappear;
+            // visible insertions at the same offset belong to other words.
+            let mut visible = vec![false; self.inserted.len()];
+            for &source in mapping {
+                if let Source::Ins(index) = source
+                    && let Some(flag) = visible.get_mut(index)
+                {
+                    *flag = true;
+                }
+            }
+            for (index, insertion) in self.inserted.iter().enumerate() {
+                if !visible[index] && insertion.offset >= raw_min && insertion.offset <= raw_max {
+                    ins_indices.push(index);
+                }
+            }
+        }
+        Self::remove_insertions(&mut self.inserted, &mut ins_indices);
+        if has_raw {
+            self.add_deleted(raw_min, raw_max.saturating_add(1));
+        }
+        true
+    }
+
+    /// Removes insertion entries by index; remaining entries shift in place.
+    fn remove_insertions(inserted: &mut Vec<Insertion>, indices: &mut Vec<usize>) {
+        if indices.is_empty() {
+            return;
+        }
+        indices.sort_unstable();
+        indices.dedup();
+        let mut index = 0usize;
+        inserted.retain(|_| {
+            let keep = indices.binary_search(&index).is_err();
+            index += 1;
+            keep
+        });
+    }
+
+    /// Renders the draft text and the source of each visible character.
+    fn render(&self) -> (String, Vec<Source>) {
+        let mut items = self.normalized_items();
+        while items.last().is_some_and(|&(_, ch)| ch.is_whitespace()) {
+            items.pop();
+        }
+        let text: String = items.iter().map(|&(_, ch)| ch).collect();
+        let mapping = items.into_iter().map(|(source, _)| source).collect();
+        (text, mapping)
+    }
+
+    /// Walks the raw text once, applying deletions, insertions and join rules.
+    fn normalized_items(&self) -> Vec<(Source, char)> {
         let raw: Vec<char> = self.raw.chars().collect();
         let mut deleted = vec![false; raw.len()];
         for &(start, end) in &self.deleted {
@@ -301,24 +460,25 @@ impl DraftEditor {
             }
         }
 
-        let mut insertions_at: Vec<Vec<(usize, char)>> = vec![Vec::new(); raw.len() + 1];
-        for (index, &(offset, sign)) in self.inserted.iter().enumerate() {
-            if let Some(bucket) = insertions_at.get_mut(offset) {
-                bucket.push((index, sign));
+        let mut insertions_at: Vec<Vec<usize>> = vec![Vec::new(); raw.len() + 1];
+        for (index, insertion) in self.inserted.iter().enumerate() {
+            if let Some(bucket) = insertions_at.get_mut(insertion.offset) {
+                bucket.push(index);
             }
         }
 
         let mut items = Vec::new();
-        let mut prev_raw: Option<usize> = None;
-        let mut prev_whitespace = false;
         for index in 0..=raw.len() {
-            for &(ins_index, sign) in &insertions_at[index] {
-                if raw_has_sign_at(&raw, &deleted, index, sign) {
+            for &ins_index in &insertions_at[index] {
+                let Some(insertion) = self.inserted.get(ins_index) else {
+                    continue;
+                };
+                if insertion.kind == InsertKind::Sign
+                    && raw_has_sign_at(&raw, &deleted, index, insertion.ch)
+                {
                     continue;
                 }
-                items.push((Source::Ins(ins_index), sign));
-                prev_raw = None;
-                prev_whitespace = sign.is_whitespace();
+                self.push_item(&mut items, Source::Ins(ins_index), insertion.ch);
             }
             if index == raw.len() {
                 break;
@@ -326,19 +486,78 @@ impl DraftEditor {
             if deleted[index] {
                 continue;
             }
-            let ch = raw[index];
-            // Collapse spaces separated only by a deleted span into one.
-            if ch.is_whitespace()
-                && prev_whitespace
-                && prev_raw.is_some_and(|prev| prev + 1 < index)
-            {
-                continue;
-            }
-            items.push((Source::Raw(index), ch));
-            prev_raw = Some(index);
-            prev_whitespace = ch.is_whitespace();
+            self.push_item(&mut items, Source::Raw(index), raw[index]);
         }
         items
+    }
+
+    /// Pushes one item with whitespace collapsing and synthetic join spaces.
+    fn push_item(&self, items: &mut Vec<(Source, char)>, source: Source, ch: char) {
+        if ch.is_whitespace() {
+            if items.is_empty() || items.last().is_some_and(|&(_, last)| last.is_whitespace()) {
+                return;
+            }
+            items.push((source, ' '));
+            return;
+        }
+        let typed_sign = match source {
+            Source::Ins(index) => self
+                .inserted
+                .get(index)
+                .is_some_and(|insertion| insertion.kind == InsertKind::Sign),
+            _ => false,
+        };
+        // A typed sign attaches to the preceding text even after a typed space.
+        if typed_sign && items.last().is_some_and(|&(_, last)| last.is_whitespace()) {
+            items.pop();
+        }
+        if let Some(&(prev_source, prev_ch)) = items.last()
+            && !prev_ch.is_whitespace()
+            && self.needs_separator(items, prev_source, source, ch)
+        {
+            items.push((Source::Sep, ' '));
+        }
+        items.push((source, ch));
+    }
+
+    /// Whether a word across a raw/text boundary needs a separator space.
+    fn needs_separator(
+        &self,
+        items: &[(Source, char)],
+        prev_source: Source,
+        source: Source,
+        ch: char,
+    ) -> bool {
+        if !ch.is_alphanumeric() {
+            return false;
+        }
+        let is_kind = |index: usize, kind: InsertKind| {
+            self.inserted
+                .get(index)
+                .is_some_and(|insertion| insertion.kind == kind)
+        };
+        match (prev_source, source) {
+            (Source::Raw(_), Source::Ins(index)) => is_kind(index, InsertKind::Text),
+            (Source::Ins(index), Source::Raw(_)) => {
+                if is_kind(index, InsertKind::Text) {
+                    return true;
+                }
+                // Typed text ending in signs still meets recognized text as typed.
+                let mut before_signs = items.len();
+                while before_signs > 0 {
+                    match items[before_signs - 1].0 {
+                        Source::Ins(sign) if is_kind(sign, InsertKind::Sign) => before_signs -= 1,
+                        _ => break,
+                    }
+                }
+                before_signs > 0
+                    && matches!(
+                        items[before_signs - 1].0,
+                        Source::Ins(text) if is_kind(text, InsertKind::Text)
+                    )
+            }
+            _ => false,
+        }
     }
 }
 
@@ -363,6 +582,22 @@ fn common_suffix_len(a: &[char], b: &[char], prefix_len: usize) -> usize {
         .take(limit)
         .take_while(|(x, y)| x == y)
         .count()
+}
+
+/// Moves an offset inside an alphanumeric word to the end of that word so a
+/// revised partial cannot split the word around a user insertion.
+fn snap_to_word_end(text: &[char], offset: usize) -> usize {
+    if offset == 0 || offset >= text.len() {
+        return offset;
+    }
+    if !text[offset - 1].is_alphanumeric() || !text[offset].is_alphanumeric() {
+        return offset;
+    }
+    let mut end = offset;
+    while text.get(end).is_some_and(|ch| ch.is_alphanumeric()) {
+        end += 1;
+    }
+    end
 }
 
 /// Widens `[start, end)` to word boundaries within `text`.
@@ -430,6 +665,12 @@ mod tests {
         editor
     }
 
+    fn type_str(editor: &mut DraftEditor, text: &str) {
+        for ch in text.chars() {
+            assert!(editor.type_char(ch), "type {ch:?}");
+        }
+    }
+
     #[test]
     fn is_empty_matches_draft_and_tracks_edits() {
         let blank = editor_with("   ");
@@ -438,17 +679,108 @@ mod tests {
 
         let mut editor = editor_with("утро");
         assert!(!editor.is_empty());
-        assert!(editor.add_sign('.'));
+        assert!(editor.type_char('.'));
+        assert_eq!(editor.draft(), "утро.");
         assert!(!editor.is_empty());
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
+        assert_eq!(editor.draft(), "утро");
+        assert_eq!(editor.is_empty(), editor.draft().is_empty());
+        assert!(!editor.is_empty());
+        assert!(editor.backspace());
         assert_eq!(editor.is_empty(), editor.draft().is_empty());
         assert!(editor.is_empty());
     }
 
     #[test]
+    fn type_letter_into_empty_draft() {
+        let mut editor = DraftEditor::new();
+        assert!(editor.type_char('п'));
+        assert_eq!(editor.draft(), "п");
+        assert_eq!(editor.raw(), "");
+    }
+
+    #[test]
+    fn type_words_with_spaces() {
+        let mut editor = DraftEditor::new();
+        type_str(&mut editor, "hello world");
+        assert_eq!(editor.draft(), "hello world");
+    }
+
+    #[test]
+    fn type_digits_and_non_sign_symbols() {
+        let mut editor = editor_with("цена");
+        type_str(&mut editor, " 100%");
+        assert_eq!(editor.draft(), "цена 100%");
+
+        let mut cyrillic = DraftEditor::new();
+        type_str(&mut cyrillic, "привет, мир");
+        assert_eq!(cyrillic.draft(), "привет, мир");
+    }
+
+    #[test]
+    fn space_and_control_on_empty_are_ignored() {
+        let mut editor = DraftEditor::new();
+        assert!(!editor.type_char(' '));
+        assert!(!editor.type_char('\t'));
+        assert!(!editor.type_char('\n'));
+        assert!(!editor.type_char('\u{7f}'));
+        assert_eq!(editor.draft(), "");
+
+        let mut blank = editor_with("   ");
+        assert!(!blank.type_char(' '));
+        assert_eq!(blank.draft(), "");
+        assert!(blank.type_char('k'));
+        assert_eq!(blank.draft(), "k");
+    }
+
+    #[test]
+    fn signs_append_and_repeat_is_ignored() {
+        let mut editor = editor_with("который час");
+        assert!(editor.type_char('?'));
+        assert_eq!(editor.draft(), "который час?");
+        assert!(!editor.type_char('?'));
+        assert_eq!(editor.draft(), "который час?");
+        assert!(editor.type_char('!'));
+        assert_eq!(editor.draft(), "который час?!");
+        assert!(editor.type_char('x'));
+        assert_eq!(editor.draft(), "который час?!x");
+        assert!(editor.type_char(' '));
+        assert_eq!(editor.draft(), "который час?!x");
+        assert!(editor.type_char('y'));
+        assert_eq!(editor.draft(), "который час?!x y");
+        assert_eq!(editor.raw(), "который час");
+    }
+
+    #[test]
+    fn signs_accept_all_and_reject_controls_or_empty() {
+        let mut editor = editor_with("слово");
+        for (index, sign) in ".,!?;:".chars().enumerate() {
+            assert!(editor.type_char(sign), "sign {sign:?} at {index}");
+            assert_eq!(
+                editor.draft(),
+                format!(
+                    "слово{}",
+                    ".,!?;:".chars().take(index + 1).collect::<String>()
+                )
+            );
+        }
+        assert_eq!(editor.draft(), "слово.,!?;:");
+        for bad in ['\t', '\n', '\r', '\u{1b}', '\u{7f}'] {
+            assert!(!editor.type_char(bad), "reject control {bad:?}");
+        }
+        assert_eq!(editor.draft(), "слово.,!?;:");
+
+        let mut empty = DraftEditor::new();
+        for sign in ".,!?;:".chars() {
+            assert!(!empty.type_char(sign), "sign {sign:?} on empty");
+        }
+        assert_eq!(empty.draft(), "");
+    }
+
+    #[test]
     fn delete_last_word_single() {
         let mut editor = editor_with("мы читаем книгу");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "мы читаем");
         assert_eq!(editor.raw(), "мы читаем книгу");
     }
@@ -456,37 +788,37 @@ mod tests {
     #[test]
     fn delete_last_word_multiple_to_empty() {
         let mut editor = editor_with("утро день вечер");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "утро день");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "утро");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "");
-        assert!(!editor.delete_last_word());
+        assert!(!editor.backspace());
     }
 
     #[test]
     fn delete_on_empty_is_noop() {
         let mut editor = DraftEditor::new();
-        assert!(!editor.delete_last_word());
+        assert!(!editor.backspace());
         assert_eq!(editor.draft(), "");
 
         let mut blank = editor_with("   ");
         assert_eq!(blank.draft(), "");
-        assert!(!blank.delete_last_word());
+        assert!(!blank.backspace());
     }
 
     #[test]
     fn delete_word_with_punctuation() {
         let mut editor = editor_with("доброе утро, друг!");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "доброе утро,");
     }
 
     #[test]
     fn append_after_delete_shows_new_word() {
         let mut editor = editor_with("мы читаем книгу");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "мы читаем");
         assert!(editor.apply_partial("мы читаем книгу вслух"));
         assert_eq!(editor.draft(), "мы читаем вслух");
@@ -495,7 +827,7 @@ mod tests {
     #[test]
     fn punctuation_glued_to_deleted_word_stays_hidden() {
         let mut editor = editor_with("мы читаем книгу");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert!(editor.apply_partial("мы читаем книгу,"));
         assert_eq!(editor.draft(), "мы читаем");
         assert!(editor.apply_partial("мы читаем книгу, вслух"));
@@ -505,7 +837,7 @@ mod tests {
     #[test]
     fn zero_length_deleted_span_keeps_glued_punctuation_hidden() {
         let mut editor = editor_with("мы читаем книгу");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert!(editor.apply_partial("мы читаем "));
         assert_eq!(editor.draft(), "мы читаем");
         assert!(editor.apply_partial("мы читаем ,"));
@@ -524,7 +856,7 @@ mod tests {
     #[test]
     fn revision_rewriting_deleted_word_stays_hidden() {
         let mut editor = editor_with("мы читаем книгу");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert!(editor.apply_partial("мы читаем книгой"));
         assert_eq!(editor.draft(), "мы читаем");
         assert!(editor.apply_partial("мы читаем книгой вслух"));
@@ -534,7 +866,7 @@ mod tests {
     #[test]
     fn revision_touching_deleted_word_applied() {
         let mut editor = editor_with("доброе утро сегодня");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "доброе утро");
         assert!(editor.apply_partial("доброе утра сегодня"));
         assert_eq!(editor.draft(), "доброе утра");
@@ -545,76 +877,171 @@ mod tests {
     #[test]
     fn relocation_finds_deleted_word_in_changed_middle() {
         let mut editor = editor_with("мы читаем книгу ");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "мы читаем");
         assert!(editor.apply_partial("мы листаем книгу сейчас"));
         assert_eq!(editor.draft(), "мы листаем сейчас");
     }
 
     #[test]
-    fn add_sign_and_repeat() {
-        let mut editor = editor_with("который час");
-        assert!(editor.add_sign('?'));
-        assert_eq!(editor.draft(), "который час?");
-        assert!(!editor.add_sign('?'));
-        assert_eq!(editor.draft(), "который час?");
-        assert!(editor.add_sign('!'));
-        assert_eq!(editor.draft(), "который час?!");
-        assert!(!editor.add_sign('x'));
-        assert!(!editor.add_sign(' '));
-        assert_eq!(editor.draft(), "который час?!");
-        assert_eq!(editor.raw(), "который час");
-    }
+    fn backspace_erases_typed_characters_first() {
+        let mut typed_only = DraftEditor::new();
+        type_str(&mut typed_only, "kubernetes");
+        assert!(typed_only.backspace());
+        assert_eq!(typed_only.draft(), "kubernete");
 
-    #[test]
-    fn add_sign_accepts_all_signs_and_rejects_others() {
-        let mut editor = editor_with("слово");
-        for (index, sign) in ['.', ',', '!', '?', ';', ':'].into_iter().enumerate() {
-            assert!(editor.add_sign(sign), "sign {sign:?} at {index}");
-            assert_eq!(
-                editor.draft(),
-                format!(
-                    "слово{}",
-                    ".,!?;:".chars().take(index + 1).collect::<String>()
-                )
-            );
+        let mut editor = editor_with("привет");
+        type_str(&mut editor, "kubernetes");
+        assert_eq!(editor.draft(), "привет kubernetes");
+        assert!(editor.backspace());
+        assert_eq!(editor.draft(), "привет kubernete");
+        for _ in 0.."kubernete".len() {
+            assert!(editor.backspace());
         }
-        assert_eq!(editor.draft(), "слово.,!?;:");
-        for bad in ['x', ' ', '0', 'а', '—', '…', '\t'] {
-            assert!(!editor.add_sign(bad), "reject {bad:?}");
-        }
-        assert_eq!(editor.draft(), "слово.,!?;:");
-
-        let mut empty = DraftEditor::new();
-        for sign in ['.', ',', '!', '?', ';', ':'] {
-            assert!(!empty.add_sign(sign));
-        }
-        assert_eq!(empty.draft(), "");
-    }
-
-    #[test]
-    fn add_sign_after_delete() {
-        let mut editor = editor_with("доброе утро");
-        assert!(editor.delete_last_word());
-        assert!(editor.add_sign('?'));
-        assert_eq!(editor.draft(), "доброе?");
-    }
-
-    #[test]
-    fn add_sign_on_empty_is_noop() {
-        let mut editor = DraftEditor::new();
-        assert!(!editor.add_sign('?'));
+        assert_eq!(editor.draft(), "привет");
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "");
+        assert_eq!(editor.raw(), "привет");
+    }
 
-        let mut blank = editor_with("   ");
-        assert!(!blank.add_sign('?'));
-        assert_eq!(blank.draft(), "");
+    #[test]
+    fn backspace_drops_trailing_typed_whitespace_with_character() {
+        let mut editor = editor_with("привет");
+        type_str(&mut editor, "foo ");
+        assert_eq!(editor.draft(), "привет foo");
+        assert!(editor.backspace());
+        assert_eq!(editor.draft(), "привет fo");
+        assert!(editor.backspace());
+        assert!(editor.backspace());
+        assert_eq!(editor.draft(), "привет");
+        assert!(editor.backspace());
+        assert_eq!(editor.draft(), "");
+    }
+
+    #[test]
+    fn backspace_erases_typed_sign_before_word() {
+        let mut editor = editor_with("который час");
+        assert!(editor.type_char('?'));
+        assert!(editor.backspace());
+        assert_eq!(editor.draft(), "который час");
+        assert!(editor.backspace());
+        assert_eq!(editor.draft(), "который");
+    }
+
+    #[test]
+    fn erased_typed_text_stays_erased() {
+        let mut editor = editor_with("привет");
+        type_str(&mut editor, "kubernetes");
+        assert!(editor.backspace());
+        assert_eq!(editor.draft(), "привет kubernete");
+        assert!(editor.apply_partial("привет мир"));
+        assert_eq!(editor.draft(), "привет kubernete мир");
+        assert_eq!(
+            editor.apply_final("привет мир дома"),
+            "привет kubernete мир дома"
+        );
+    }
+
+    #[test]
+    fn typing_after_speech_adds_one_space() {
+        let mut editor = editor_with("привет");
+        type_str(&mut editor, "kubernetes");
+        assert_eq!(editor.draft(), "привет kubernetes");
+    }
+
+    #[test]
+    fn speech_after_typing_adds_one_space() {
+        let mut editor = DraftEditor::new();
+        type_str(&mut editor, "hello");
+        assert!(editor.apply_partial("world"));
+        assert_eq!(editor.draft(), "hello world");
+    }
+
+    #[test]
+    fn speech_after_typed_sign_adds_one_space() {
+        let mut editor = DraftEditor::new();
+        type_str(&mut editor, "hello?");
+        assert!(editor.apply_partial("world"));
+        assert_eq!(editor.draft(), "hello? world");
+    }
+
+    #[test]
+    fn typed_sign_attaches_after_typed_space() {
+        let mut editor = editor_with("привет");
+        assert!(editor.type_char(' '));
+        assert!(editor.type_char('?'));
+        assert_eq!(editor.draft(), "привет?");
+    }
+
+    #[test]
+    fn revision_does_not_split_word_around_typed_text() {
+        let mut editor = editor_with("который ча");
+        type_str(&mut editor, "foo");
+        assert!(editor.apply_partial("который час, потом"));
+        assert!(editor.apply_partial("который часок"));
+        assert_eq!(editor.draft(), "который часок foo");
+    }
+
+    #[test]
+    fn repeated_whitespace_collapses_and_edges_stay_hidden() {
+        let editor = editor_with("  привет   мир  ");
+        assert_eq!(editor.draft(), "привет мир");
+
+        let mut typed = editor_with("привет");
+        type_str(&mut typed, "  ");
+        assert_eq!(typed.draft(), "привет");
+        type_str(&mut typed, "мир");
+        assert_eq!(typed.draft(), "привет мир");
+    }
+
+    #[test]
+    fn repeated_spaces_collapse_at_join() {
+        let mut editor = editor_with("привет");
+        assert!(editor.type_char(' '));
+        assert_eq!(editor.draft(), "привет");
+        assert!(editor.apply_partial("привет мир"));
+        assert_eq!(editor.draft(), "привет мир");
+    }
+
+    #[test]
+    fn typed_word_stays_after_extension() {
+        let mut editor = editor_with("привет");
+        type_str(&mut editor, "kubernetes");
+        assert!(editor.apply_partial("привет мир"));
+        assert_eq!(editor.draft(), "привет kubernetes мир");
+    }
+
+    #[test]
+    fn typed_word_stays_after_rewrite() {
+        let mut editor = editor_with("доброе утро");
+        type_str(&mut editor, "foo");
+        assert_eq!(editor.draft(), "доброе утро foo");
+        assert!(editor.apply_partial("доброе вечер"));
+        assert_eq!(editor.draft(), "доброе вечер foo");
+    }
+
+    #[test]
+    fn typed_word_moves_after_completed_word() {
+        let mut editor = editor_with("который ча");
+        type_str(&mut editor, "foo");
+        assert_eq!(editor.draft(), "который ча foo");
+        assert!(editor.apply_partial("который час"));
+        assert_eq!(editor.draft(), "который час foo");
+    }
+
+    #[test]
+    fn typed_letters_are_not_deduped() {
+        let mut editor = editor_with("привет");
+        assert!(editor.type_char('п'));
+        assert_eq!(editor.draft(), "привет п");
+        assert!(editor.apply_partial("приветп"));
+        assert_eq!(editor.draft(), "приветп п");
     }
 
     #[test]
     fn sign_plus_continuation() {
         let mut editor = editor_with("который час");
-        assert!(editor.add_sign('?'));
+        assert!(editor.type_char('?'));
         assert!(editor.apply_partial("который час дня"));
         assert_eq!(editor.draft(), "который час? дня");
     }
@@ -622,7 +1049,7 @@ mod tests {
     #[test]
     fn sign_with_trailing_space_and_continuation() {
         let mut editor = editor_with("который час ");
-        assert!(editor.add_sign('?'));
+        assert!(editor.type_char('?'));
         assert_eq!(editor.draft(), "который час?");
         assert!(editor.apply_partial("который час дня"));
         assert_eq!(editor.draft(), "который час? дня");
@@ -631,7 +1058,7 @@ mod tests {
     #[test]
     fn revision_after_sign_applied_and_sign_kept() {
         let mut editor = editor_with("мы читали книгу вечером");
-        assert!(editor.add_sign('?'));
+        assert!(editor.type_char('?'));
         assert!(editor.apply_partial("мы читал книгу вечером"));
         assert_eq!(editor.draft(), "мы читал книгу вечером?");
     }
@@ -639,7 +1066,7 @@ mod tests {
     #[test]
     fn revision_with_trailing_space_sign_kept() {
         let mut editor = editor_with("мы читали книгу вечером ");
-        assert!(editor.add_sign('?'));
+        assert!(editor.type_char('?'));
         assert_eq!(editor.draft(), "мы читали книгу вечером?");
         assert!(editor.apply_partial("мы читали книгу вечерам "));
         assert_eq!(editor.draft(), "мы читали книгу вечерам?");
@@ -648,7 +1075,7 @@ mod tests {
     #[test]
     fn sign_inside_unfinished_word_moves_with_word() {
         let mut editor = editor_with("который ча");
-        assert!(editor.add_sign('?'));
+        assert!(editor.type_char('?'));
         assert_eq!(editor.draft(), "который ча?");
         assert!(editor.apply_partial("который час"));
         assert_eq!(editor.draft(), "который час?");
@@ -657,31 +1084,60 @@ mod tests {
     #[test]
     fn sign_deduped_when_model_adds_same_char() {
         let mut editor = editor_with("который час");
-        assert!(editor.add_sign('?'));
+        assert!(editor.type_char('?'));
         assert!(editor.apply_partial("который час?"));
         assert_eq!(editor.draft(), "который час?");
     }
 
     #[test]
-    fn backspace_deletes_word_with_inserted_sign() {
+    fn deleting_word_after_deduped_sign_hides_it() {
         let mut editor = editor_with("который час");
-        assert!(editor.add_sign('?'));
-        assert!(editor.delete_last_word());
+        assert!(editor.type_char('?'));
+        assert!(editor.apply_partial("который час?"));
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "который");
+    }
+
+    #[test]
+    fn sign_after_delete() {
+        let mut editor = editor_with("доброе утро");
+        assert!(editor.backspace());
+        assert!(editor.type_char('?'));
+        assert_eq!(editor.draft(), "доброе?");
+    }
+
+    #[test]
+    fn sign_on_empty_is_noop() {
+        let mut editor = DraftEditor::new();
+        assert!(!editor.type_char('?'));
+        assert_eq!(editor.draft(), "");
+
+        let mut blank = editor_with("   ");
+        assert!(!blank.type_char('?'));
+        assert_eq!(blank.draft(), "");
     }
 
     #[test]
     fn final_applies_deletions() {
         let mut editor = editor_with("доброе утро");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert_eq!(editor.apply_final("доброе утро"), "доброе");
+    }
+
+    #[test]
+    fn final_keeps_typed_word() {
+        let mut editor = editor_with("доброе утро");
+        assert!(editor.backspace());
+        type_str(&mut editor, "kubernetes");
+        assert_eq!(editor.draft(), "доброе kubernetes");
+        assert_eq!(editor.apply_final("доброе утро"), "доброе kubernetes");
     }
 
     #[test]
     fn final_empty_after_all_deleted() {
         let mut editor = editor_with("утро день");
-        assert!(editor.delete_last_word());
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "");
         assert_eq!(editor.apply_final("утро день"), "");
     }
@@ -689,21 +1145,21 @@ mod tests {
     #[test]
     fn final_keeps_sign() {
         let mut editor = editor_with("который час");
-        assert!(editor.add_sign('?'));
+        assert!(editor.type_char('?'));
         assert_eq!(editor.apply_final("который час?"), "который час?");
     }
 
     #[test]
     fn final_ignores_revision_touching_deleted() {
         let mut editor = editor_with("мы читаем книгу");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert_eq!(editor.apply_final("мы читаем книгу,"), "мы читаем");
     }
 
     #[test]
     fn final_empty_text_keeps_last_draft() {
         let mut editor = editor_with("который час");
-        assert!(editor.add_sign('?'));
+        assert!(editor.type_char('?'));
         assert_eq!(editor.apply_final(""), "который час?");
 
         let mut fresh = DraftEditor::new();
@@ -713,12 +1169,13 @@ mod tests {
     #[test]
     fn reset_clears_state() {
         let mut editor = editor_with("доброе утро");
-        assert!(editor.delete_last_word());
-        assert!(editor.add_sign('!'));
+        assert!(editor.backspace());
+        assert!(editor.type_char('!'));
+        assert_eq!(editor.draft(), "доброе!");
         editor.reset();
         assert_eq!(editor.raw(), "");
         assert_eq!(editor.draft(), "");
-        assert!(!editor.delete_last_word());
+        assert!(!editor.backspace());
         assert!(editor.apply_partial("новое утро"));
         assert_eq!(editor.draft(), "новое утро");
     }
@@ -738,11 +1195,11 @@ mod tests {
     #[test]
     fn char_indices_handle_multibyte_cyrillic() {
         let mut editor = editor_with("тёплый вечер");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "тёплый");
         assert!(editor.apply_partial("тёплый вечер дома"));
         assert_eq!(editor.draft(), "тёплый дома");
-        assert!(editor.add_sign('?'));
+        assert!(editor.type_char('?'));
         assert_eq!(editor.draft(), "тёплый дома?");
         assert_eq!(editor.apply_final("тёплый вечер дома"), "тёплый дома?");
     }
@@ -750,7 +1207,7 @@ mod tests {
     #[test]
     fn shrinking_revision_with_deleted_span_does_not_panic() {
         let mut editor = editor_with("один два три четыре");
-        assert!(editor.delete_last_word());
+        assert!(editor.backspace());
         assert_eq!(editor.draft(), "один два три");
         assert!(editor.apply_partial("один два"));
         assert_eq!(editor.draft(), "один два");
