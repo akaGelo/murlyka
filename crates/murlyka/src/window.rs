@@ -10,9 +10,11 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     Bounds, ClickEvent, Context, Div, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton,
-    MouseDownEvent, Render, Svg, TitlebarOptions, Window, WindowBounds, WindowDecorations,
-    WindowKind, WindowOptions, div, linear_color_stop, linear_gradient, px, relative, size, svg,
+    MouseDownEvent, QuitMode, Render, Svg, TitlebarOptions, Window, WindowBounds,
+    WindowDecorations, WindowKind, WindowOptions, div, linear_color_stop, linear_gradient, px,
+    relative, size, svg,
 };
+use murlyka_core::insert::InsertError;
 use murlyka_core::lifecycle::{AppState, RecordPhase};
 use murlyka_core::model;
 use murlyka_core::state::Config;
@@ -22,6 +24,7 @@ use crate::audio::{self, Capture, InputDevice};
 use crate::config;
 use crate::engine::{self, EngineCommand, EngineEvent};
 use crate::focus::{self, FocusReturn};
+use crate::insert::PreparedInsertion;
 use crate::model_store;
 use crate::session::{Effect, Key, Session, SessionEvent, download_megabytes, download_percent};
 use crate::theme::{Fonts, Theme};
@@ -68,6 +71,9 @@ pub fn run(setup: WindowSetup) -> anyhow::Result<()> {
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx| {
+            // Capture the focused target before our window opens so Windows
+            // and macOS never remember murlyka itself.
+            let focus_return = FocusReturn::capture();
             let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -84,7 +90,7 @@ pub fn run(setup: WindowSetup) -> anyhow::Result<()> {
                 ..Default::default()
             };
             let opening = cx.open_window(options, move |window, cx| {
-                let view = cx.new(|cx| SessionView::new(cx, setup));
+                let view = cx.new(|cx| SessionView::new(cx, setup, focus_return));
                 let focus = view.read(cx).focus_handle.clone();
                 window.focus(&focus, cx);
                 view.update(cx, |view, cx| {
@@ -158,7 +164,7 @@ struct SessionView {
 }
 
 impl SessionView {
-    fn new(cx: &mut Context<Self>, setup: WindowSetup) -> Self {
+    fn new(cx: &mut Context<Self>, setup: WindowSetup, focus_return: FocusReturn) -> Self {
         let WindowSetup {
             state,
             config,
@@ -177,7 +183,7 @@ impl SessionView {
             session,
             initial_effects,
             focus_handle: cx.focus_handle(),
-            focus_return: Some(FocusReturn::capture()),
+            focus_return: Some(focus_return),
             fonts,
             config_dir,
             model_dir,
@@ -417,20 +423,61 @@ impl SessionView {
         if !matches!(after, AppState::Record(_) | AppState::Finalizing) {
             self.stop_runtime();
         }
-        let mut exited = self.apply_effects(effects, window, cx);
+        let exited = self.apply_effects(effects, window, cx);
         if !exited && after == AppState::Inserting {
-            // The window hides before insertion; in this change insertion is a
-            // no-op seam and `focus-and-insert` replaces it with real pasting.
-            self.close_window(window);
-            let done_before = self.session.state();
-            let done_effects = self.session.insertion_done();
-            self.on_state_change(done_before, self.session.state());
-            exited = self.apply_effects(done_effects, window, cx);
+            self.attempt_insertion(window, cx);
         }
         if !exited && !self.window_removed {
             cx.notify();
         }
         exited
+    }
+
+    /// Prepares insertion with the session's final text.
+    ///
+    /// A preparation failure keeps the window visible with the failure screen;
+    /// success hides the window, restores focus and runs the timed paste task.
+    fn attempt_insertion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.state() != AppState::Inserting {
+            return;
+        }
+        let Some(text) = self.session.final_text() else {
+            debug_assert!(false, "inserting state without final text");
+            eprintln!("murlyka: inserting text: missing final text");
+            self.session.insertion_failed(InsertError::PasteFailed);
+            cx.notify();
+            return;
+        };
+        match PreparedInsertion::prepare(text) {
+            Ok(prepared) => {
+                // The window is removed now, so the last-window quit policy
+                // must not stop the event loop before the clipboard is restored.
+                cx.set_quit_mode(QuitMode::Explicit);
+                self.spawn_insertion(prepared, cx);
+                self.close_window(window);
+            }
+            Err(error) => {
+                eprintln!("murlyka: inserting text: {error}");
+                self.session.insertion_failed(error);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Runs the timed paste and restore sequence after the window is gone, then
+    /// quits explicitly so the process lives until the clipboard owner is done.
+    fn spawn_insertion(&self, prepared: PreparedInsertion, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let executor = cx.background_executor().clone();
+            match prepared.finish(&executor).await {
+                Ok(()) => {
+                    let _ = this.update(cx, |view, _cx| view.session.insertion_done());
+                }
+                Err(error) => eprintln!("murlyka: inserting text: {error}"),
+            }
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
     }
 
     fn run_session(
@@ -668,6 +715,12 @@ impl SessionView {
         self.finish_click(window, cx);
     }
 
+    fn click_retry_insertion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.session.retry_insertion();
+        self.attempt_insertion(window, cx);
+        self.finish_click(window, cx);
+    }
+
     fn click_microphone_chip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.session.state(), AppState::Record(_) | AppState::NoMic)
             && !self.session.mic_popover_open()
@@ -755,7 +808,7 @@ impl SessionView {
     }
 
     fn render_header(&self, theme: &Theme) -> Div {
-        let status = status_for(self.session.state());
+        let status = status_for(self.session.state(), self.shows_insert_failure());
         div()
             .flex_none()
             .flex()
@@ -793,6 +846,9 @@ impl SessionView {
             AppState::Welcome => self.render_welcome_screen(theme, cx),
             AppState::Record(_) | AppState::Finalizing => self.render_record_screen(state, theme),
             AppState::NoMic => self.render_no_mic_screen(theme, cx),
+            AppState::Inserting if self.shows_insert_failure() => {
+                self.render_insert_error_screen(theme, cx)
+            }
             AppState::Inserting | AppState::Closed(_) => div(),
         };
         div()
@@ -948,6 +1004,29 @@ impl SessionView {
             )
     }
 
+    fn render_insert_error_screen(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        centered_view()
+            .child(state_icon("assets/cloud-error.svg", theme))
+            .child(heading("Не получилось вставить", theme, &self.fonts))
+            .child(lead(
+                "Проверь доступ к буферу обмена и разрешение на управление вводом (Accessibility / Input Monitoring на macOS) — и попробуем ещё раз.",
+                theme,
+            ))
+            .child(
+                button_row().child(
+                    button("Попробовать снова", true, theme, &self.fonts)
+                        .id("insert-retry")
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.click_retry_insertion(window, cx);
+                        })),
+                ),
+            )
+    }
+
+    fn shows_insert_failure(&self) -> bool {
+        matches!(self.session.state(), AppState::Inserting) && self.session.insert_error().is_some()
+    }
+
     fn render_record_screen(&self, state: AppState, theme: &Theme) -> Div {
         let draft = self.session.draft();
         let has_draft = !draft.is_empty();
@@ -1081,7 +1160,8 @@ impl SessionView {
 
     fn render_footer(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let state = self.session.state();
-        let visible = matches!(state, AppState::Record(_) | AppState::NoMic);
+        let insert_failed = self.shows_insert_failure();
+        let visible = matches!(state, AppState::Record(_) | AppState::NoMic) || insert_failed;
         let mut footer = div()
             .flex_none()
             .h(px(58.))
@@ -1096,11 +1176,13 @@ impl SessionView {
         if !visible {
             return footer;
         }
-        footer = footer
-            .border_t_1()
-            .border_color(theme.border_soft)
-            .child(self.render_mic_chip(theme, cx));
-        let hints = if matches!(state, AppState::NoMic) {
+        footer = footer.border_t_1().border_color(theme.border_soft);
+        if insert_failed {
+            footer = footer.child(div());
+        } else {
+            footer = footer.child(self.render_mic_chip(theme, cx));
+        }
+        let hints = if matches!(state, AppState::NoMic) || insert_failed {
             div()
                 .flex_none()
                 .flex()
@@ -1295,7 +1377,8 @@ impl Render for SessionView {
         if matches!(
             self.session.state(),
             AppState::Inserting | AppState::Closed(_)
-        ) {
+        ) && !self.shows_insert_failure()
+        {
             div().size_full().bg(theme.surface).into_any_element()
         } else {
             self.render_window(&theme, cx).into_any_element()
@@ -1328,7 +1411,7 @@ enum Tone {
     Error,
 }
 
-fn status_for(state: AppState) -> Status {
+fn status_for(state: AppState, insert_failed: bool) -> Status {
     match state {
         AppState::Download { failed: false, .. } => Status {
             text: "учусь слушать",
@@ -1356,6 +1439,10 @@ fn status_for(state: AppState) -> Status {
         },
         AppState::NoMic => Status {
             text: "тишина",
+            tone: Tone::Error,
+        },
+        AppState::Inserting if insert_failed => Status {
+            text: "осечка",
             tone: Tone::Error,
         },
         AppState::Inserting | AppState::Closed(_) => Status {

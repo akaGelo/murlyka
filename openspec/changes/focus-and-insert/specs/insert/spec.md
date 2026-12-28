@@ -22,7 +22,11 @@ Before the dictation window takes input focus, the app MUST remember the previou
 - **THEN** the app does not fail and pastes into the currently focused window when possible
 
 ### Requirement: Clipboard paste restores the clipboard
-After the final text is ready and insertion can start, the window MUST hide (`inserting`), then the app MUST save the current clipboard text, put the final text there, wait about 120 ms, send Ctrl+V (Cmd+V on macOS) to the target, wait about 500 ms, restore the saved text or clear the clipboard when it had no text, and exit with success. The process MUST stay alive until the clipboard is restored; the recognized text MUST NOT be written to logs or disk.
+Once the final text is ready the app MUST prepare insertion while the window is visible: save the clipboard text, put the final text there and create the input injector. On success it MUST hide the window (`inserting`), wait about 120 ms, send Ctrl+V (Cmd+V on macOS) to the target, wait about 500 ms, restore the saved text or clear the clipboard if it had none, and exit with success. The process MUST stay alive until restoration; recognized text MUST NOT reach logs or disk.
+
+#### Scenario: Preparation happens while the window is visible
+- **WHEN** the final text is ready
+- **THEN** the previous clipboard text is saved, the final text is written and the input injector is created before the window hides
 
 #### Scenario: Paste sequence with mock adapters
 - **WHEN** insertion runs with mock clipboard and keyboard adapters

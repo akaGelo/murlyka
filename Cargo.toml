@@ -10,11 +10,14 @@ publish = false
 
 [workspace.dependencies]
 anyhow = "1.0.105"
+arboard = { version = "3.7.0", default-features = false }
 audioadapter-buffers = "5.2.0"
 cpal = "0.18.2"
+enigo = "0.6.1"
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["x11"] }
 murlyka-core = { path = "crates/murlyka-core", version = "0.1.0" }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication", "libc"] }
 raw-window-handle = "0.6.2"
 rubato = "5.1.1"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -23,4 +26,5 @@ sherpa-onnx = { version = "2.0.4", default-features = false, features = ["shared
 thiserror = "2.0.24"
 toml = "1.2.3"
 ureq = "3.6.1"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 x11rb = { version = "0.13.2", default-features = false }

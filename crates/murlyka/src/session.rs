@@ -6,6 +6,7 @@
 //! the window adapter what to do.
 
 use murlyka_core::draft::DraftEditor;
+use murlyka_core::insert::InsertError;
 use murlyka_core::lifecycle::{AppState, Event, Outcome, RecordPhase, reduce};
 
 /// Abstract key press understood by the session.
@@ -83,6 +84,7 @@ pub struct Session {
     empty_hint: bool,
     mic_popover_open: bool,
     final_text: Option<String>,
+    insert_error: Option<InsertError>,
 }
 
 impl Session {
@@ -100,6 +102,7 @@ impl Session {
             empty_hint: false,
             mic_popover_open: false,
             final_text: None,
+            insert_error: None,
         };
         (session, effects)
     }
@@ -129,13 +132,15 @@ impl Session {
     }
 
     /// Final text once the recognizer produced it.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "consumed by the focus-and-insert change")
-    )]
     #[must_use]
     pub fn final_text(&self) -> Option<&str> {
         self.final_text.as_deref()
+    }
+
+    /// Why the last insertion preparation failed while the window stays visible.
+    #[must_use]
+    pub fn insert_error(&self) -> Option<InsertError> {
+        self.insert_error
     }
 
     /// Applies one abstract key press.
@@ -310,17 +315,27 @@ impl Session {
         Vec::new()
     }
 
-    /// Marks the insertion seam complete: `inserting` becomes `closed(inserted)`.
-    pub fn insertion_done(&mut self) -> Vec<Effect> {
-        if self.state != AppState::Inserting {
-            return Vec::new();
+    /// Marks insertion finished after paste and clipboard restore:
+    /// `inserting` becomes `closed(inserted)`. The insertion task quits the
+    /// process right after this, so there is no closed screen.
+    pub fn insertion_done(&mut self) {
+        if self.state == AppState::Inserting {
+            self.apply_event(Event::InsertionDone);
         }
-        if self.apply_event(Event::InsertionDone)
-            && matches!(self.state, AppState::Closed(Outcome::Inserted))
-        {
-            vec![Effect::Exit]
-        } else {
-            Vec::new()
+    }
+
+    /// Records an insertion preparation failure and keeps the failure screen
+    /// visible while the session stays in `inserting`.
+    pub fn insertion_failed(&mut self, error: InsertError) {
+        if self.state == AppState::Inserting {
+            self.insert_error = Some(error);
+        }
+    }
+
+    /// Clears the insertion failure so retrying prepares the same final text.
+    pub fn retry_insertion(&mut self) {
+        if self.state == AppState::Inserting {
+            self.insert_error = None;
         }
     }
 
@@ -391,6 +406,9 @@ impl Session {
         self.mic_popover_open = false;
         if !matches!(after, AppState::Record(_)) {
             self.empty_hint = false;
+        }
+        if !matches!(after, AppState::Inserting) {
+            self.insert_error = None;
         }
         true
     }
@@ -889,9 +907,70 @@ mod tests {
         assert_eq!(session.final_text(), Some("доброе?"));
         assert_eq!(session.draft(), "доброе?");
 
-        assert_eq!(session.insertion_done(), vec![Effect::Exit]);
+        session.insertion_done();
         assert_eq!(session.state(), AppState::Closed(Outcome::Inserted));
-        assert!(session.insertion_done().is_empty());
+        session.insertion_done();
+        assert_eq!(session.state(), AppState::Closed(Outcome::Inserted));
+    }
+
+    #[test]
+    fn insertion_failure_keeps_inserting_and_retry_clears_it() {
+        let mut session = listening();
+        session.event(SessionEvent::Partial("доброе утро".to_owned()));
+        session.press(Key::Enter);
+        session.event(SessionEvent::Final("доброе утро".to_owned()));
+        assert_eq!(session.state(), AppState::Inserting);
+        assert_eq!(session.insert_error(), None);
+
+        session.insertion_failed(InsertError::ClipboardUnavailable);
+        assert_eq!(session.state(), AppState::Inserting);
+        assert_eq!(
+            session.insert_error(),
+            Some(InsertError::ClipboardUnavailable)
+        );
+        assert_eq!(session.final_text(), Some("доброе утро"));
+
+        session.retry_insertion();
+        assert_eq!(session.state(), AppState::Inserting);
+        assert_eq!(session.insert_error(), None);
+        assert_eq!(
+            session.final_text(),
+            Some("доброе утро"),
+            "retry reuses the same final text"
+        );
+
+        session.insertion_failed(InsertError::InputUnavailable);
+        assert_eq!(session.insert_error(), Some(InsertError::InputUnavailable));
+        session.retry_insertion();
+        assert_eq!(session.insert_error(), None);
+    }
+
+    #[test]
+    fn insertion_failure_is_ignored_outside_inserting() {
+        let mut session = listening();
+        assert!(session.insert_error().is_none());
+        session.insertion_failed(InsertError::ClipboardUnavailable);
+        assert!(session.insert_error().is_none());
+        session.insertion_failed(InsertError::ClipboardUnavailable);
+        session.retry_insertion();
+        assert_eq!(session.state(), AppState::Record(RecordPhase::Listening));
+        assert!(session.insert_error().is_none());
+    }
+
+    #[test]
+    fn escape_after_insertion_failure_cancels_and_keeps_final_text() {
+        let mut session = listening();
+        session.event(SessionEvent::Partial("доброе утро".to_owned()));
+        session.press(Key::Enter);
+        session.event(SessionEvent::Final("доброе утро".to_owned()));
+        session.insertion_failed(InsertError::ClipboardWriteFailed);
+        assert_eq!(session.state(), AppState::Inserting);
+        assert!(session.insert_error().is_some());
+
+        assert_eq!(session.press(Key::Escape), vec![Effect::Exit]);
+        assert_eq!(session.state(), AppState::Closed(Outcome::Cancelled));
+        assert_eq!(session.final_text(), Some("доброе утро"));
+        assert!(session.insert_error().is_none());
     }
 
     #[test]
@@ -930,7 +1009,7 @@ mod tests {
     #[test]
     fn insertion_done_requires_inserting() {
         let mut session = session_at(AppState::Finalizing);
-        assert!(session.insertion_done().is_empty());
+        session.insertion_done();
         assert_eq!(session.state(), AppState::Finalizing);
     }
 
