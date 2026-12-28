@@ -22,7 +22,7 @@ The repository MUST include `LICENSE` with the MITNC-1.1 text and the owner's co
 - **THEN** it contains `LICENSE`, `THIRD_PARTY.md` and the `LICENSES/` texts
 
 ### Requirement: Russian README with visuals
-`README.md` MUST be written in Russian and MUST show what the app looks like using real screenshots and a link to the interactive mockup, and MUST cover install, build from source, first-run model download, OS hotkey setup for i3/GNOME/KDE/Windows/macOS, keys, privacy, limitations, permissions and a manual check list.
+`README.md` MUST be written in Russian and MUST show what the app looks like using real screenshots and a link to the interactive mockup, and MUST cover install, build from source, first-run model download, keys, Wayland paste through the portal with the paste-shortcut chip and config keys, OS hotkey setup for i3/GNOME/KDE/Windows/macOS, privacy, limitations, permissions and a manual check list.
 
 #### Scenario: README shows the interface
 - **WHEN** a reader opens the README
@@ -34,7 +34,7 @@ The repository MUST include `LICENSE` with the MITNC-1.1 text and the owner's co
 
 #### Scenario: README states limitations and permissions
 - **WHEN** a reader checks platform support
-- **THEN** the README explains X11/XWayland-only windowing, terminal Ctrl+Shift+V behaviour, macOS Accessibility/Input Monitoring, Windows UIPI and the clipboard restore caveat on bare X11
+- **THEN** the README explains X11/XWayland-only windowing, Wayland paste through the RemoteDesktop portal with the «Ctrl+V»/«Ctrl+Shift+V» chip and the `paste_shortcut`/`wayland_restore_token` keys, terminal Ctrl+Shift+V behaviour, macOS Accessibility/Input Monitoring, Windows UIPI and the clipboard restore caveat on bare X11
 
 ### Requirement: Binary releases and Linux installer
 Pushing a `v*` tag MUST trigger a workflow that builds the Linux x86_64 binary with the sherpa feature, publishes a `murlyka-x86_64-unknown-linux-gnu.tar.gz` archive, `SHA256SUMS` and the install script as GitHub Release assets. The install script MUST verify the checksum, install into `~/.local/lib/murlyka`, link `~/.local/bin/murlyka` and the installed binary MUST run without `LD_LIBRARY_PATH`.

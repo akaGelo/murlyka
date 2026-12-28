@@ -26,7 +26,7 @@ Before the dictation window takes input focus, the app MUST remember the previou
 - **THEN** the app does not fail and pastes into the currently focused window when possible
 
 ### Requirement: Clipboard paste restores the clipboard
-Once the final text is ready the app MUST prepare insertion while visible: save clipboard text, write the final text and create the input injector. On success it MUST hide the window (`inserting`), wait about 120 ms, send the paste shortcut (Ctrl+V, Ctrl+Shift+V for Linux/Windows terminals, Cmd+V on macOS), wait about 500 ms, restore the saved text or clear the clipboard if it had none, and exit success. The process MUST stay alive until restoration; recognized text MUST NOT reach logs or disk.
+Once the final text is ready the app MUST prepare insertion while visible: create the input injector, save clipboard text and write the final text. On success it MUST hide the window, wait about 120 ms, send the paste shortcut (Ctrl+V, Ctrl+Shift+V or the Wayland `paste_shortcut`; Cmd+V on macOS), wait about 500 ms, restore the saved text or clear the clipboard if it had none, and exit success. The process MUST stay alive until restoration; recognized text MUST NOT reach logs or disk.
 
 #### Scenario: Preparation happens while the window is visible
 - **WHEN** the final text is ready
@@ -53,7 +53,7 @@ Once the final text is ready the app MUST prepare insertion while visible: save 
 - **THEN** the window hides and the process remains alive through the paste wait and clipboard restoration, then exits with success
 
 ### Requirement: Insertion failure is shown
-If insertion cannot be prepared — clipboard unavailable or unwritable, or input simulation unavailable such as missing macOS Accessibility/Input Monitoring — the app MUST keep the window visible and show an insertion failure screen with a retry action and an Esc close hint, without crashing.
+If insertion cannot be prepared — clipboard unavailable or unwritable, input simulation unavailable such as missing macOS Accessibility/Input Monitoring, or a denied Wayland RemoteDesktop session — the app MUST keep the window visible and show an insertion failure screen with a retry action and an Esc close hint, without crashing.
 
 #### Scenario: Clipboard preparation fails
 - **WHEN** the clipboard cannot be created, read or written
@@ -62,6 +62,10 @@ If insertion cannot be prepared — clipboard unavailable or unwritable, or inpu
 #### Scenario: Input simulation is unavailable
 - **WHEN** the keyboard injector cannot be created, for example because macOS accessibility permission is missing
 - **THEN** the window shows the same insertion failure screen and does not crash
+
+#### Scenario: Wayland portal permission denied
+- **WHEN** the RemoteDesktop session cannot be started or the permission dialog is declined on Wayland
+- **THEN** the window shows the same insertion failure screen and «Попробовать снова» requests the portal session again
 
 ### Requirement: Retry and cancel insertion failure
 Retrying on the insertion failure screen MUST re-attempt insertion with the same final text. Esc on that screen MUST close the window and exit without inserting text.
@@ -75,7 +79,7 @@ Retrying on the insertion failure screen MUST re-attempt insertion with the same
 - **THEN** the window closes and the process exits without inserting text
 
 ### Requirement: Terminal targets use Ctrl+Shift+V
-On Linux and Windows, when the remembered target belongs to a terminal application (for example Herdr App, kitty, xterm, Alacritty, WezTerm, foot, GNOME Terminal or Konsole), insertion MUST send Ctrl+Shift+V instead of Ctrl+V. Non-terminal targets MUST keep Ctrl+V, macOS MUST keep Cmd+V, and unknown targets MUST use the default shortcut.
+On Linux X11 and Windows, when the remembered target belongs to a terminal application (for example Herdr App, kitty, xterm, Alacritty, WezTerm, foot, GNOME Terminal or Konsole), insertion MUST send Ctrl+Shift+V instead of Ctrl+V. Non-terminal targets MUST keep Ctrl+V, macOS MUST keep Cmd+V, and targets without a known class MUST use the default shortcut; in a Wayland session the shortcut comes from `paste_shortcut` instead.
 
 #### Scenario: Herdr App terminal target
 - **WHEN** the remembered target window is Herdr App (`herdr-app`)
@@ -98,5 +102,39 @@ On Linux and Windows, when the remembered target belongs to a terminal applicati
 - **THEN** insertion still sends Cmd+V
 
 #### Scenario: Unknown target uses default
-- **WHEN** the target identity cannot be determined, for example on Wayland fallback
-- **THEN** insertion sends the default Ctrl+V (Cmd+V on macOS)
+- **WHEN** the target identity cannot be determined
+- **THEN** insertion sends the default Ctrl+V (Cmd+V on macOS; in a Wayland session the `paste_shortcut` value)
+
+### Requirement: Wayland paste uses the RemoteDesktop portal
+In a Wayland session the app MUST send the paste shortcut through the xdg-desktop-portal RemoteDesktop virtual keyboard (`NotifyKeyboardKeycode`, evdev keycodes), requesting a persistent keyboard session (`persist_mode = 2`), reusing the stored `restore_token` from `config.toml`, saving a new token, and closing the portal session before exit. When the portal has no RemoteDesktop interface, insertion MUST fall back to XTEST.
+
+#### Scenario: First Wayland insertion requests permission
+- **WHEN** no stored restore token exists and the final text is ready
+- **THEN** the window stays visible while the portal permission dialog is answered and the granted restore token is written to `config.toml`
+
+#### Scenario: Later insertions reuse the token
+- **WHEN** a stored restore token is accepted by the portal
+- **THEN** no permission dialog is shown and the paste shortcut is sent through the portal session
+
+#### Scenario: Portal session is closed after paste
+- **WHEN** insertion finishes in a Wayland session
+- **THEN** the portal session is closed before the process exits
+
+#### Scenario: Portal without RemoteDesktop falls back to XTEST
+- **WHEN** the session's portal does not expose the RemoteDesktop interface
+- **THEN** insertion uses the existing XTEST injector
+
+### Requirement: Wayland paste shortcut choice
+In a Wayland session the paste shortcut MUST come from `paste_shortcut` in `config.toml`: `ctrl_v` (default) or `ctrl_shift_v`. Other platforms MUST ignore `paste_shortcut` and keep automatic target classification.
+
+#### Scenario: Default Ctrl+V in a Wayland session
+- **WHEN** `paste_shortcut` is absent and the session is Wayland
+- **THEN** insertion sends Ctrl+V
+
+#### Scenario: Ctrl+Shift+V for native terminals
+- **WHEN** `paste_shortcut` is `ctrl_shift_v` in a Wayland session
+- **THEN** insertion sends Ctrl+Shift+V, for example into ptyxis or xfce4-terminal
+
+#### Scenario: Other platforms keep classification
+- **WHEN** the session is not Wayland
+- **THEN** `paste_shortcut` does not change the `WM_CLASS`/window class/application classification
