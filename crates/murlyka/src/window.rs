@@ -21,7 +21,7 @@ use crate::assets::Assets;
 use crate::audio::{self, Capture, InputDevice};
 use crate::config;
 use crate::engine::{self, EngineCommand, EngineEvent};
-use crate::focus;
+use crate::focus::{self, FocusReturn};
 use crate::model_store;
 use crate::session::{Effect, Key, Session, SessionEvent, download_megabytes, download_percent};
 use crate::theme::{Fonts, Theme};
@@ -140,6 +140,7 @@ struct SessionView {
     session: Session,
     initial_effects: Vec<Effect>,
     focus_handle: FocusHandle,
+    focus_return: Option<FocusReturn>,
     fonts: Fonts,
     config_dir: PathBuf,
     model_dir: PathBuf,
@@ -176,6 +177,7 @@ impl SessionView {
             session,
             initial_effects,
             focus_handle: cx.focus_handle(),
+            focus_return: Some(FocusReturn::capture()),
             fonts,
             config_dir,
             model_dir,
@@ -218,13 +220,12 @@ impl SessionView {
     }
 
     fn on_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.initial_focus_done {
-            self.initial_focus_done = true;
-            window.focus(&self.focus_handle, cx);
-            focus::give_keyboard_focus(window);
-        }
         if self.window_removed {
             return false;
+        }
+        if !self.initial_focus_done {
+            window.focus(&self.focus_handle, cx);
+            self.initial_focus_done = focus::give_keyboard_focus(window);
         }
         let mut changed = false;
 
@@ -621,15 +622,19 @@ impl SessionView {
     }
 
     fn close_window(&mut self, window: &mut Window) {
-        if !self.window_removed {
-            self.window_removed = true;
-            window.remove_window();
+        if self.window_removed {
+            return;
         }
+        self.window_removed = true;
+        if let Some(focus_return) = self.focus_return.take() {
+            focus_return.restore();
+        }
+        window.remove_window();
     }
 
     fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
-        focus::give_keyboard_focus(window);
+        let _ = focus::give_keyboard_focus(window);
     }
 
     fn handle_key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {

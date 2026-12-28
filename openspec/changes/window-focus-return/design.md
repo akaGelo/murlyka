@@ -30,7 +30,7 @@ See `proposal.md` — Why. `crates/murlyka/src/focus.rs` currently calls `x11rb`
 ## Risks / Trade-offs
 
 - [The previously focused window may be gone when restoring] → `XSetInputFocus` error is ignored and the fallback points X11 at pointer root.
-- [Capturing focus after the popup already grabbed it] → `FocusReturn::capture` runs in `SessionView::new`, before the first ticker focus attempt; also ignore a saved XID equal to the popup's own XID if it ever happens.
+- [Capturing focus after the popup already grabbed it] → `FocusReturn::capture` runs in `SessionView::new`, before the first ticker focus attempt; GPUI does not call `XSetInputFocus` itself, so the saved XID is the previous target window.
 - [Native platform focus handling on macOS/Windows] → unchanged; helper compiles to no-ops outside Linux.
 
 ## Open Questions
