@@ -3,6 +3,7 @@ mod audio;
 mod config;
 mod engine;
 mod focus;
+mod insert;
 mod instance;
 mod model_store;
 mod session;

@@ -73,19 +73,93 @@ fn restorable_focus(focus: u32) -> Option<u32> {
     (focus != x11rb::NONE && focus != POINTER_ROOT_FOCUS).then_some(focus)
 }
 
+/// Remembers the Win32 window that had the foreground before the popup took it.
+#[cfg(target_os = "windows")]
+#[derive(Debug)]
+pub struct FocusReturn {
+    saved: Option<isize>,
+}
+
+#[cfg(target_os = "windows")]
+impl FocusReturn {
+    /// Captures the current foreground window, ignoring a null handle.
+    pub fn capture() -> Self {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+        // SAFETY: GetForegroundWindow has no preconditions and returns a null
+        // handle when no window is in the foreground.
+        let hwnd = unsafe { GetForegroundWindow() };
+        Self {
+            saved: (!hwnd.is_null()).then_some(hwnd as isize),
+        }
+    }
+
+    /// Restores the saved window if it still exists; a vanished target is ignored.
+    pub fn restore(self) {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, SetForegroundWindow};
+
+        let Some(saved) = self.saved else {
+            return;
+        };
+        let hwnd = saved as HWND;
+        // SAFETY: Both calls accept any window handle and report failure for a
+        // destroyed window without dereferencing it.
+        unsafe {
+            if IsWindow(hwnd) != 0 {
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+    }
+}
+
+/// Remembers the macOS application that was frontmost before the popup.
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+pub struct FocusReturn {
+    pid: Option<i32>,
+}
+
+#[cfg(target_os = "macos")]
+impl FocusReturn {
+    /// Captures the process id of the frontmost application.
+    pub fn capture() -> Self {
+        use objc2_app_kit::NSWorkspace;
+
+        let pid = NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|app| app.processIdentifier());
+        Self {
+            pid: pid.filter(|pid| *pid >= 0),
+        }
+    }
+
+    /// Reactivates the saved application if it is still running.
+    pub fn restore(self) {
+        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+
+        let Some(pid) = self.pid else {
+            return;
+        };
+        if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+            let _ = app.activateWithOptions(NSApplicationActivationOptions::empty());
+        }
+    }
+}
+
 /// Remembers focus on platforms whose window server restores it itself.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 #[derive(Debug)]
 pub struct FocusReturn;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 impl FocusReturn {
-    /// No-op capture for non-X11 platforms.
+    /// No-op capture for platforms without a focus adapter.
     pub fn capture() -> Self {
         Self
     }
 
-    /// No-op restore for non-X11 platforms.
+    /// No-op restore for platforms without a focus adapter.
     pub fn restore(self) {}
 }
 
