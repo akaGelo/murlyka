@@ -137,9 +137,9 @@ normalize_rpaths "$MACOS_DIR/murlyka"
 normalize_rpaths "$MACOS_DIR/libsherpa-onnx-c-api.dylib"
 normalize_rpaths "$MACOS_DIR/libonnxruntime.dylib"
 
-codesign --force --sign - "$MACOS_DIR/murlyka"
 codesign --force --sign - "$MACOS_DIR/libsherpa-onnx-c-api.dylib"
 codesign --force --sign - "$MACOS_DIR/libonnxruntime.dylib"
+codesign --force --sign - "$MACOS_DIR/murlyka"
 codesign --force --sign - "$STAGE"
 
 check_loader_rpath() {
