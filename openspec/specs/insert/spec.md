@@ -26,7 +26,7 @@ Before the dictation window takes input focus, the app MUST remember the previou
 - **THEN** the app does not fail and pastes into the currently focused window when possible
 
 ### Requirement: Clipboard paste restores the clipboard
-Once the final text is ready the app MUST prepare insertion while the window is visible: save the clipboard text, put the final text there and create the input injector. On success it MUST hide the window (`inserting`), wait about 120 ms, send Ctrl+V (Cmd+V on macOS) to the target, wait about 500 ms, restore the saved text or clear the clipboard if it had none, and exit with success. The process MUST stay alive until restoration; recognized text MUST NOT reach logs or disk.
+Once the final text is ready the app MUST prepare insertion while visible: save clipboard text, write the final text and create the input injector. On success it MUST hide the window (`inserting`), wait about 120 ms, send the paste shortcut (Ctrl+V, Ctrl+Shift+V for Linux/Windows terminals, Cmd+V on macOS), wait about 500 ms, restore the saved text or clear the clipboard if it had none, and exit success. The process MUST stay alive until restoration; recognized text MUST NOT reach logs or disk.
 
 #### Scenario: Preparation happens while the window is visible
 - **WHEN** the final text is ready
@@ -73,3 +73,30 @@ Retrying on the insertion failure screen MUST re-attempt insertion with the same
 #### Scenario: Esc on failure closes without inserting
 - **WHEN** Esc is pressed on the insertion failure screen
 - **THEN** the window closes and the process exits without inserting text
+
+### Requirement: Terminal targets use Ctrl+Shift+V
+On Linux and Windows, when the remembered target belongs to a terminal application (for example Herdr App, kitty, xterm, Alacritty, WezTerm, foot, GNOME Terminal or Konsole), insertion MUST send Ctrl+Shift+V instead of Ctrl+V. Non-terminal targets MUST keep Ctrl+V, macOS MUST keep Cmd+V, and unknown targets MUST use the default shortcut.
+
+#### Scenario: Herdr App terminal target
+- **WHEN** the remembered target window is Herdr App (`herdr-app`)
+- **THEN** insertion sends Ctrl+Shift+V, which Herdr App binds to `terminal.paste`
+
+#### Scenario: Known Linux terminal target
+- **WHEN** the remembered X11 target has a terminal `WM_CLASS` such as `kitty`, `xterm` or `Alacritty`
+- **THEN** insertion sends Ctrl+Shift+V
+
+#### Scenario: Known Windows terminal target
+- **WHEN** the remembered Windows target has a terminal window class such as `CASCADIA_HOSTING_WINDOW_CLASS`, `ConsoleWindowClass` or `mintty`
+- **THEN** insertion sends Ctrl+Shift+V
+
+#### Scenario: Non-terminal target keeps Ctrl+V
+- **WHEN** the target is an editor or browser such as `gedit` or Firefox
+- **THEN** insertion sends Ctrl+V as before
+
+#### Scenario: macOS keeps Cmd+V
+- **WHEN** the target is a terminal on macOS
+- **THEN** insertion still sends Cmd+V
+
+#### Scenario: Unknown target uses default
+- **WHEN** the target identity cannot be determined, for example on Wayland fallback
+- **THEN** insertion sends the default Ctrl+V (Cmd+V on macOS)
