@@ -1,0 +1,67 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Target window is remembered
+Before the dictation window takes input focus, the app MUST remember the previously focused window or application on X11, Windows and macOS, and restore focus to it before pasting. When the target is gone or the platform exposes no focus API (Wayland), insertion MUST be best-effort into the currently focused window.
+
+#### Scenario: Focus target captured on X11
+- **WHEN** the dictation window opens over a focused application on X11
+- **THEN** the previously focused X11 window is remembered before the popup takes focus
+
+#### Scenario: Focus target captured on Windows and macOS
+- **WHEN** the dictation window opens on Windows or macOS
+- **THEN** the foreground window or frontmost application is remembered before the dictation window is shown
+
+#### Scenario: Focus restored before paste
+- **WHEN** final text is ready and insertion starts
+- **THEN** focus returns to the remembered target before the paste shortcut is sent
+
+#### Scenario: Missing target or Wayland fallback
+- **WHEN** the remembered target no longer exists or the platform has no focus API
+- **THEN** the app does not fail and pastes into the currently focused window when possible
+
+### Requirement: Clipboard paste restores the clipboard
+After the final text is ready and insertion can start, the window MUST hide (`inserting`), then the app MUST save the current clipboard text, put the final text there, wait about 120 ms, send Ctrl+V (Cmd+V on macOS) to the target, wait about 500 ms, restore the saved text or clear the clipboard when it had no text, and exit with success. The process MUST stay alive until the clipboard is restored; the recognized text MUST NOT be written to logs or disk.
+
+#### Scenario: Paste sequence with mock adapters
+- **WHEN** insertion runs with mock clipboard and keyboard adapters
+- **THEN** it reads the previous clipboard text, writes the final text, waits about 120 ms, sends the paste shortcut, waits about 500 ms and restores the clipboard
+
+#### Scenario: Previous clipboard text restored
+- **WHEN** the clipboard held a text value before insertion
+- **THEN** after insertion the clipboard holds that same text again
+
+#### Scenario: Empty or non-text clipboard cleared
+- **WHEN** the clipboard held no text before insertion
+- **THEN** after insertion the clipboard is cleared instead of keeping the transcript
+
+#### Scenario: Paste failure still restores the clipboard
+- **WHEN** sending the paste shortcut fails
+- **THEN** the saved clipboard is still restored before the failure is reported
+
+#### Scenario: Process stays alive until restore
+- **WHEN** the final text is ready
+- **THEN** the window hides and the process remains alive through the paste wait and clipboard restoration, then exits with success
+
+### Requirement: Insertion failure is shown
+If insertion cannot be prepared — clipboard unavailable or unwritable, or input simulation unavailable such as missing macOS Accessibility/Input Monitoring — the app MUST keep the window visible and show an insertion failure screen with a retry action and an Esc close hint, without crashing.
+
+#### Scenario: Clipboard preparation fails
+- **WHEN** the clipboard cannot be created, read or written
+- **THEN** the window stays visible with status «осечка», title «Не получилось вставить», explanation «Проверь доступ к буферу обмена и разрешение на управление вводом (Accessibility / Input Monitoring на macOS) — и попробуем ещё раз.», «Попробовать снова» and an Esc hint
+
+#### Scenario: Input simulation is unavailable
+- **WHEN** the keyboard injector cannot be created, for example because macOS accessibility permission is missing
+- **THEN** the window shows the same insertion failure screen and does not crash
+
+### Requirement: Retry and cancel insertion failure
+Retrying on the insertion failure screen MUST re-attempt insertion with the same final text. Esc on that screen MUST close the window and exit without inserting text.
+
+#### Scenario: Retry succeeds
+- **WHEN** the user presses «Попробовать снова» and preparation now succeeds
+- **THEN** the window hides, insertion runs with the same final text, and the process exits successfully
+
+#### Scenario: Esc on failure closes without inserting
+- **WHEN** Esc is pressed on the insertion failure screen
+- **THEN** the window closes and the process exits without inserting text
