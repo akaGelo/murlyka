@@ -9,4 +9,4 @@
 
 ## 2. Coordinator
 
-- [ ] 2.1 PR CI green (check matrix ubuntu/windows/macos, openspec, deny), squash-merge, archive the change.
+- [x] 2.1 PR CI green (check matrix ubuntu/windows/macos, openspec, deny), squash-merge, archive the change.
