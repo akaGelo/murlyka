@@ -119,14 +119,23 @@ impl ArboardClipboard {
     }
 }
 
+/// Maps a clipboard text read to the text saved before insertion.
+///
+/// A clipboard holding non-text data (for example a screenshot image) makes
+/// arboard fail with an unknown-type error on X11 instead of
+/// `ContentNotAvailable`; any read failure means there was no text to save, so
+/// insertion still proceeds and a real clipboard outage surfaces on write.
+fn previous_text(reading: Result<String, arboard::Error>) -> Option<String> {
+    match reading {
+        Ok(text) if text.is_empty() => None,
+        Ok(text) => Some(text),
+        Err(_) => None,
+    }
+}
+
 impl Clipboard for ArboardClipboard {
     fn read_text(&mut self) -> Result<Option<String>, InsertError> {
-        match self.inner.get_text() {
-            Ok(text) if text.is_empty() => Ok(None),
-            Ok(text) => Ok(Some(text)),
-            Err(arboard::Error::ContentNotAvailable) => Ok(None),
-            Err(_) => Err(InsertError::ClipboardUnavailable),
-        }
+        Ok(previous_text(self.inner.get_text()))
     }
 
     fn write_text(&mut self, text: &str) -> Result<(), InsertError> {
@@ -195,6 +204,28 @@ impl PasteKeys for EnigoKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previous_text_keeps_clipboard_text() {
+        assert_eq!(
+            previous_text(Ok("старое".to_owned())).as_deref(),
+            Some("старое")
+        );
+        assert_eq!(previous_text(Ok(String::new())), None);
+    }
+
+    #[test]
+    fn previous_text_treats_read_errors_as_no_text() {
+        assert_eq!(
+            previous_text(Err(arboard::Error::ContentNotAvailable)),
+            None
+        );
+        assert_eq!(previous_text(Err(arboard::Error::ConversionFailure)), None);
+        let non_text = arboard::Error::Unknown {
+            description: "incorrect type received from clipboard".to_owned(),
+        };
+        assert_eq!(previous_text(Err(non_text)), None);
+    }
 
     #[test]
     fn terminal_shortcut_adds_shift_outside_macos() {
