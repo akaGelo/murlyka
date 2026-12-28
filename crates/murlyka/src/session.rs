@@ -13,16 +13,14 @@ use murlyka_core::state::PasteShortcut;
 /// Abstract key press understood by the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
-    /// Finish dictation or confirm an empty draft hint.
+    /// Finish dictation.
     Enter,
-    /// Finish dictation, same as Enter.
-    Space,
     /// Close the open popover or cancel the session.
     Escape,
-    /// Delete the last word of the draft.
+    /// Erase the last typed character or recognized word of the draft.
     Backspace,
-    /// Append a punctuation sign.
-    Sign(char),
+    /// Append a typed character to the draft.
+    Char(char),
     /// Any other key; ignored.
     Other,
 }
@@ -56,6 +54,8 @@ pub enum SessionEvent {
     NoMic,
     /// The empty-draft hint time elapsed.
     HintExpired,
+    /// The typing pause elapsed; merge the latest held partial.
+    TypingPaused,
 }
 
 /// Side effect the window adapter performs for the session.
@@ -97,6 +97,8 @@ pub struct Session {
     popover: Option<Popover>,
     final_text: Option<String>,
     insert_error: Option<InsertError>,
+    deferred: bool,
+    pending_partial: Option<String>,
 }
 
 impl Session {
@@ -115,6 +117,8 @@ impl Session {
             popover: None,
             final_text: None,
             insert_error: None,
+            deferred: false,
+            pending_partial: None,
         };
         (session, effects)
     }
@@ -141,6 +145,12 @@ impl Session {
     #[must_use]
     pub fn empty_hint(&self) -> bool {
         self.empty_hint
+    }
+
+    /// Whether incoming partials are held while the user types.
+    #[must_use]
+    pub fn partials_paused(&self) -> bool {
+        self.deferred
     }
 
     /// Whether the microphone popover is open.
@@ -171,9 +181,9 @@ impl Session {
     pub fn press(&mut self, key: Key) -> Vec<Effect> {
         match key {
             Key::Escape => self.press_escape(),
-            Key::Enter | Key::Space => self.press_finish(),
+            Key::Enter => self.press_finish(),
             Key::Backspace => self.press_backspace(),
-            Key::Sign(sign) => self.press_sign(sign),
+            Key::Char(ch) => self.press_char(ch),
             Key::Other => Vec::new(),
         }
     }
@@ -216,8 +226,12 @@ impl Session {
                 Vec::new()
             }
             SessionEvent::Partial(text) => {
-                if matches!(self.state, AppState::Record(_)) && self.editor.apply_partial(&text) {
-                    self.empty_hint = false;
+                if matches!(self.state, AppState::Record(_)) {
+                    if self.deferred {
+                        self.pending_partial = Some(text);
+                    } else if self.editor.apply_partial(&text) {
+                        self.empty_hint = false;
+                    }
                 }
                 Vec::new()
             }
@@ -228,6 +242,13 @@ impl Session {
             }
             SessionEvent::HintExpired => {
                 self.empty_hint = false;
+                Vec::new()
+            }
+            SessionEvent::TypingPaused => {
+                if matches!(self.state, AppState::Record(_)) {
+                    self.deferred = false;
+                    self.flush_pending_partial();
+                }
                 Vec::new()
             }
         }
@@ -416,6 +437,8 @@ impl Session {
         if !matches!(self.state, AppState::Record(_)) {
             return Vec::new();
         }
+        // Speech recognized while typing still leads to completion.
+        self.flush_pending_partial();
         if self.editor.is_empty() {
             self.apply_event(Event::FinishRequested { draft_empty: true });
             self.empty_hint = true;
@@ -433,20 +456,31 @@ impl Session {
         if !matches!(self.state, AppState::Record(_)) {
             return Vec::new();
         }
-        if self.editor.delete_last_word() {
+        if self.editor.backspace() {
             self.empty_hint = false;
+            self.deferred = true;
         }
         Vec::new()
     }
 
-    fn press_sign(&mut self, sign: char) -> Vec<Effect> {
+    fn press_char(&mut self, ch: char) -> Vec<Effect> {
         if !matches!(self.state, AppState::Record(_)) {
             return Vec::new();
         }
-        if self.editor.add_sign(sign) {
+        if self.editor.type_char(ch) {
             self.empty_hint = false;
+            self.deferred = true;
         }
         Vec::new()
+    }
+
+    /// Merges the latest partial held during typing into the editor.
+    fn flush_pending_partial(&mut self) {
+        if let Some(text) = self.pending_partial.take()
+            && self.editor.apply_partial(&text)
+        {
+            self.empty_hint = false;
+        }
     }
 
     /// Reduces one lifecycle event and clears flags that only apply while recording.
@@ -465,6 +499,8 @@ impl Session {
         self.popover = None;
         if !matches!(after, AppState::Record(_)) {
             self.empty_hint = false;
+            self.deferred = false;
+            self.pending_partial = None;
         }
         if !matches!(after, AppState::Inserting) {
             self.insert_error = None;
@@ -544,7 +580,9 @@ mod tests {
     fn welcome_try_persists_intro_and_starts_recording() {
         let mut session = session_at(AppState::Welcome);
         assert!(session.press(Key::Enter).is_empty());
-        assert!(session.press(Key::Space).is_empty());
+        assert!(session.press(Key::Char(' ')).is_empty());
+        assert!(session.press(Key::Char('a')).is_empty());
+        assert!(session.press(Key::Backspace).is_empty());
         assert_eq!(session.state(), AppState::Welcome);
 
         assert_eq!(
@@ -628,35 +666,55 @@ mod tests {
         );
         assert_eq!(session.draft(), "который час");
 
-        assert!(session.press(Key::Sign('?')).is_empty());
+        assert!(session.press(Key::Char('?')).is_empty());
         assert_eq!(session.draft(), "который час?");
-
-        assert!(session.press(Key::Backspace).is_empty());
-        assert_eq!(session.draft(), "который");
+        assert!(session.partials_paused());
 
         assert!(
             session
                 .event(SessionEvent::Partial("который час дня".to_owned()))
                 .is_empty()
         );
-        assert_eq!(session.draft(), "который дня");
+        assert_eq!(session.draft(), "который час?", "typing holds partials");
+        assert!(session.event(SessionEvent::TypingPaused).is_empty());
+        assert!(!session.partials_paused());
+        assert_eq!(session.draft(), "который час? дня");
+
+        assert!(session.press(Key::Backspace).is_empty());
+        assert_eq!(session.draft(), "который час?");
+        assert!(session.press(Key::Backspace).is_empty());
+        assert_eq!(session.draft(), "который час");
+        assert!(session.press(Key::Backspace).is_empty());
+        assert_eq!(session.draft(), "который");
+        assert!(session.partials_paused());
+
+        assert!(
+            session
+                .event(SessionEvent::Partial("который час дня и ночи".to_owned()))
+                .is_empty()
+        );
+        assert_eq!(session.draft(), "который");
+        assert!(session.event(SessionEvent::TypingPaused).is_empty());
+        assert_eq!(session.draft(), "который и ночи");
 
         assert!(session.press(Key::Other).is_empty());
-        assert_eq!(session.draft(), "который дня");
+        assert_eq!(session.draft(), "который и ночи");
 
         assert_eq!(session.press(Key::Enter), vec![Effect::FinishRecognition]);
         assert_eq!(session.state(), AppState::Finalizing);
 
         // Edits, partials and finish requests are ignored in finalizing.
         assert!(session.press(Key::Backspace).is_empty());
-        assert!(session.press(Key::Sign('!')).is_empty());
-        assert!(session.press(Key::Space).is_empty());
+        assert!(session.press(Key::Char('!')).is_empty());
+        assert!(session.press(Key::Char(' ')).is_empty());
         assert!(
             session
-                .event(SessionEvent::Partial("который час дня и ночи".to_owned()))
+                .event(SessionEvent::Partial(
+                    "который час дня и ночи и утра".to_owned()
+                ))
                 .is_empty()
         );
-        assert_eq!(session.draft(), "который дня");
+        assert_eq!(session.draft(), "который и ночи");
         assert_eq!(session.state(), AppState::Finalizing);
 
         assert_eq!(session.press(Key::Escape), vec![Effect::Exit]);
@@ -664,10 +722,16 @@ mod tests {
     }
 
     #[test]
-    fn space_finishes_non_empty_draft() {
+    fn space_types_space_and_enter_finishes() {
         let mut session = listening();
         session.event(SessionEvent::Partial("утро".to_owned()));
-        assert_eq!(session.press(Key::Space), vec![Effect::FinishRecognition]);
+        assert!(session.press(Key::Char(' ')).is_empty());
+        assert_eq!(session.state(), AppState::Record(RecordPhase::Listening));
+        assert_eq!(session.draft(), "утро");
+        assert!(session.partials_paused());
+        assert!(session.press(Key::Char('д')).is_empty());
+        assert_eq!(session.draft(), "утро д");
+        assert_eq!(session.press(Key::Enter), vec![Effect::FinishRecognition]);
         assert_eq!(session.state(), AppState::Finalizing);
     }
 
@@ -678,11 +742,14 @@ mod tests {
         assert_eq!(session.state(), AppState::Record(RecordPhase::Listening));
         assert!(session.empty_hint());
 
-        assert!(session.press(Key::Space).is_empty());
-        assert!(session.empty_hint());
-
         assert!(session.event(SessionEvent::HintExpired).is_empty());
         assert!(!session.empty_hint());
+
+        assert!(session.press(Key::Char(' ')).is_empty());
+        assert_eq!(session.state(), AppState::Record(RecordPhase::Listening));
+        assert_eq!(session.draft(), "");
+        assert!(!session.empty_hint(), "space on empty shows no hint");
+        assert!(!session.partials_paused());
 
         assert!(session.press(Key::Enter).is_empty());
         assert!(session.empty_hint());
@@ -690,16 +757,152 @@ mod tests {
         assert!(!session.empty_hint(), "a draft edit clears the hint");
         assert_eq!(session.draft(), "привет");
 
-        session.press(Key::Backspace);
+        assert!(session.press(Key::Backspace).is_empty());
         assert_eq!(session.draft(), "");
         assert!(session.press(Key::Enter).is_empty());
         assert!(session.empty_hint());
-        assert!(session.press(Key::Sign('?')).is_empty());
-        assert_eq!(session.draft(), "");
+        assert!(session.press(Key::Char('?')).is_empty());
+        assert_eq!(session.draft(), "", "sign on empty is ignored");
+        assert!(session.empty_hint(), "ignored char keeps the hint");
 
         assert!(session.event(SessionEvent::NoMic).is_empty());
         assert_eq!(session.state(), AppState::NoMic);
         assert!(!session.empty_hint(), "leaving recording clears the hint");
+        assert!(!session.partials_paused());
+    }
+
+    #[test]
+    fn partials_held_while_typing_and_latest_merges_after_pause() {
+        let mut session = listening();
+        session.event(SessionEvent::Partial("утро".to_owned()));
+        assert!(!session.partials_paused());
+
+        assert!(session.press(Key::Char('k')).is_empty());
+        assert_eq!(session.draft(), "утро k");
+        assert!(session.partials_paused());
+
+        assert!(
+            session
+                .event(SessionEvent::Partial("утро день".to_owned()))
+                .is_empty()
+        );
+        assert!(
+            session
+                .event(SessionEvent::Partial("утро день вечер".to_owned()))
+                .is_empty()
+        );
+        assert_eq!(session.draft(), "утро k", "partials stay hidden");
+        assert!(session.partials_paused());
+
+        assert!(session.event(SessionEvent::TypingPaused).is_empty());
+        assert!(!session.partials_paused());
+        assert_eq!(session.draft(), "утро k день вечер");
+
+        assert!(
+            session
+                .event(SessionEvent::Partial("утро день вечер ночь".to_owned()))
+                .is_empty()
+        );
+        assert_eq!(session.draft(), "утро k день вечер ночь");
+    }
+
+    #[test]
+    fn enter_flushes_pending_partial_before_empty_check() {
+        let mut session = listening();
+        assert!(session.press(Key::Char('k')).is_empty());
+        assert!(session.press(Key::Backspace).is_empty());
+        assert_eq!(session.draft(), "");
+        assert!(session.partials_paused());
+        assert!(
+            session
+                .event(SessionEvent::Partial("привет".to_owned()))
+                .is_empty()
+        );
+        assert_eq!(session.draft(), "");
+
+        assert_eq!(session.press(Key::Enter), vec![Effect::FinishRecognition]);
+        assert_eq!(session.state(), AppState::Finalizing);
+        assert!(!session.empty_hint());
+        assert!(!session.partials_paused());
+    }
+
+    #[test]
+    fn final_text_includes_speech_spoken_while_typing() {
+        let mut session = listening();
+        session.event(SessionEvent::Partial("доброе".to_owned()));
+        assert!(session.press(Key::Char('k')).is_empty());
+        assert!(
+            session
+                .event(SessionEvent::Partial("доброе утро".to_owned()))
+                .is_empty()
+        );
+        assert_eq!(session.draft(), "доброе k");
+
+        assert_eq!(session.press(Key::Enter), vec![Effect::FinishRecognition]);
+        assert_eq!(session.state(), AppState::Finalizing);
+        assert!(
+            session
+                .event(SessionEvent::Final("доброе утро дома".to_owned()))
+                .is_empty()
+        );
+        assert_eq!(session.state(), AppState::Inserting);
+        assert_eq!(session.final_text(), Some("доброе k утро дома"));
+    }
+
+    #[test]
+    fn backspace_pauses_partials_like_typing() {
+        let mut session = listening();
+        session.event(SessionEvent::Partial("утро день".to_owned()));
+        assert!(session.press(Key::Backspace).is_empty());
+        assert_eq!(session.draft(), "утро");
+        assert!(session.partials_paused());
+        assert!(
+            session
+                .event(SessionEvent::Partial("утро день вечер".to_owned()))
+                .is_empty()
+        );
+        assert_eq!(session.draft(), "утро");
+        assert!(session.event(SessionEvent::TypingPaused).is_empty());
+        assert_eq!(session.draft(), "утро вечер");
+    }
+
+    #[test]
+    fn ignored_typing_does_not_pause_partials() {
+        let mut session = listening();
+        assert!(session.press(Key::Char(' ')).is_empty());
+        assert!(session.press(Key::Backspace).is_empty());
+        assert!(session.press(Key::Char('?')).is_empty());
+        assert!(!session.partials_paused());
+        assert!(
+            session
+                .event(SessionEvent::Partial("утро".to_owned()))
+                .is_empty()
+        );
+        assert_eq!(session.draft(), "утро");
+    }
+
+    #[test]
+    fn leaving_recording_clears_deferral() {
+        let mut session = listening();
+        session.event(SessionEvent::Partial("утро".to_owned()));
+        assert!(session.press(Key::Char('k')).is_empty());
+        assert!(
+            session
+                .event(SessionEvent::Partial("утро день".to_owned()))
+                .is_empty()
+        );
+        assert!(session.partials_paused());
+        assert!(session.event(SessionEvent::NoMic).is_empty());
+        assert_eq!(session.state(), AppState::NoMic);
+        assert!(!session.partials_paused());
+
+        assert_eq!(session.retry_microphone(), vec![Effect::StartRecording]);
+        assert!(
+            session
+                .event(SessionEvent::Partial("новое".to_owned()))
+                .is_empty()
+        );
+        assert_eq!(session.draft(), "новое");
     }
 
     #[test]
@@ -732,8 +935,6 @@ mod tests {
             download(0, 0, false),
             download(1, 2, true),
             AppState::Welcome,
-            AppState::Record(RecordPhase::Preparing),
-            AppState::Record(RecordPhase::Listening),
             AppState::Finalizing,
             AppState::NoMic,
             AppState::Error,
@@ -745,9 +946,32 @@ mod tests {
             for key in [
                 Key::Other,
                 Key::Enter,
-                Key::Space,
+                Key::Char(' '),
+                Key::Char('a'),
+                Key::Char('?'),
                 Key::Backspace,
-                Key::Sign('?'),
+            ] {
+                let mut session = session_at(state);
+                let effects = session.press(key);
+                assert!(
+                    effects.is_empty(),
+                    "state={state:?}, key={key:?}, effects={effects:?}"
+                );
+                assert_eq!(session.state(), state, "state={state:?}, key={key:?}");
+                assert_eq!(session.draft(), "", "state={state:?}, key={key:?}");
+            }
+        }
+
+        for state in [
+            AppState::Record(RecordPhase::Preparing),
+            AppState::Record(RecordPhase::Listening),
+        ] {
+            for key in [
+                Key::Other,
+                Key::Enter,
+                Key::Char(' '),
+                Key::Char('?'),
+                Key::Backspace,
             ] {
                 let mut session = session_at(state);
                 let effects = session.press(key);
@@ -1051,7 +1275,7 @@ mod tests {
         let mut session = listening();
         session.event(SessionEvent::Partial("доброе утро".to_owned()));
         assert!(session.press(Key::Backspace).is_empty());
-        assert!(session.press(Key::Sign('?')).is_empty());
+        assert!(session.press(Key::Char('?')).is_empty());
         assert_eq!(session.draft(), "доброе?");
         assert_eq!(session.press(Key::Enter), vec![Effect::FinishRecognition]);
         assert_eq!(session.state(), AppState::Finalizing);
@@ -1135,7 +1359,7 @@ mod tests {
     fn empty_final_keeps_current_draft() {
         let mut session = listening();
         session.event(SessionEvent::Partial("который час".to_owned()));
-        session.press(Key::Sign('?'));
+        session.press(Key::Char('?'));
         session.press(Key::Enter);
         assert_eq!(session.state(), AppState::Finalizing);
 
@@ -1183,9 +1407,25 @@ mod tests {
             let mut session = session_at(state);
             session.editor.apply_partial("слово");
             assert!(session.press(Key::Backspace).is_empty());
-            assert!(session.press(Key::Sign('!')).is_empty());
+            assert!(session.press(Key::Char('!')).is_empty());
+            assert!(session.press(Key::Char(' ')).is_empty());
             assert_eq!(session.draft(), "слово", "state={state:?}");
             assert_eq!(session.state(), state);
+        }
+    }
+
+    #[test]
+    fn typing_paused_is_ignored_outside_recording() {
+        for state in [
+            AppState::Welcome,
+            AppState::Finalizing,
+            AppState::NoMic,
+            AppState::Closed(Outcome::Cancelled),
+        ] {
+            let mut session = session_at(state);
+            assert!(session.event(SessionEvent::TypingPaused).is_empty());
+            assert_eq!(session.state(), state);
+            assert!(!session.partials_paused());
         }
     }
 

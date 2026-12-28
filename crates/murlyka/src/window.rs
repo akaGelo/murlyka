@@ -40,6 +40,12 @@ const MODEL_SIZE_MEGABYTES: u64 = 259;
 const TICK_INTERVAL: Duration = Duration::from_millis(33);
 /// How long the empty-draft hint stays before returning to the phase placeholder.
 const HINT_DURATION: Duration = Duration::from_millis(1_300);
+/// How long typing must pause before held partials merge into the draft.
+const TYPING_PAUSE: Duration = Duration::from_millis(800);
+/// Draft hint text after the Backspace key cap.
+const RECORD_HINT: &str = "стереть · печатай, что не выговорить";
+/// Welcome intro paragraph.
+const WELCOME_LEAD: &str = "Привет! Это Мурлыка — я слушаю тебя и бережно записываю каждое слово, а что не выговорить — можно напечатать: я не перестану слушать.";
 /// Number of bars in the recording wave.
 const WAVE_BARS: usize = 30;
 /// Minimum bar height of the recording wave in logical pixels.
@@ -183,6 +189,7 @@ struct SessionView {
     record_started: Option<Instant>,
     timer_secs: u64,
     hint_deadline: Option<Instant>,
+    typing_deadline: Option<Instant>,
     initial_focus_done: bool,
     window_removed: bool,
     inserting_in_flight: bool,
@@ -233,6 +240,7 @@ impl SessionView {
             record_started: matches!(state, AppState::Record(_)).then(Instant::now),
             timer_secs: 0,
             hint_deadline: None,
+            typing_deadline: None,
             initial_focus_done: false,
             window_removed: false,
             inserting_in_flight: false,
@@ -374,6 +382,16 @@ impl SessionView {
         {
             self.hint_deadline = None;
             if self.dispatch_event(SessionEvent::HintExpired, window, cx) {
+                return false;
+            }
+            changed = true;
+        }
+
+        if let Some(deadline) = self.typing_deadline
+            && Instant::now() >= deadline
+        {
+            self.typing_deadline = None;
+            if self.dispatch_event(SessionEvent::TypingPaused, window, cx) {
                 return false;
             }
             changed = true;
@@ -672,6 +690,9 @@ impl SessionView {
         if before == after {
             return;
         }
+        if !matches!(after, AppState::Record(_)) {
+            self.typing_deadline = None;
+        }
         if matches!(after, AppState::Record(_) | AppState::NoMic)
             && !matches!(before, AppState::Record(_) | AppState::NoMic)
         {
@@ -812,11 +833,13 @@ impl SessionView {
 
     fn handle_key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
         let exited = self.run_session(window, cx, |session| session.press(key));
-        if !exited
-            && matches!(key, Key::Enter | Key::Space)
-            && self.session.empty_hint()
-            && !self.window_removed
-        {
+        if exited || self.window_removed {
+            return;
+        }
+        if typing_edit_key(key) && self.session.partials_paused() {
+            self.typing_deadline = Some(Instant::now() + TYPING_PAUSE);
+        }
+        if key == Key::Enter && self.session.empty_hint() {
             self.hint_deadline = Some(Instant::now() + HINT_DURATION);
         }
     }
@@ -1085,10 +1108,7 @@ impl SessionView {
             .child(cat_art(100.0, theme).mb(px(2.)))
             .child(kicker("ЗНАКОМСТВО", theme))
             .child(heading("Давай познакомимся", theme, &self.fonts))
-            .child(lead(
-                "Привет! Это Мурлыка — я слушаю тебя и бережно записываю каждое слово, а лишнее можно стереть с помощью Backspace.",
-                theme,
-            ))
+            .child(lead(WELCOME_LEAD, theme))
             .child(
                 div()
                     .mt(px(12.))
@@ -1100,8 +1120,6 @@ impl SessionView {
                     .text_size(px(11.5))
                     .text_color(theme.muted)
                     .child(kbd_cap("Enter", theme, &self.fonts))
-                    .child("или")
-                    .child(kbd_cap("Space", theme, &self.fonts))
                     .child("— вставить ·")
                     .child(kbd_cap("Esc", theme, &self.fonts))
                     .child("— отмена"),
@@ -1311,7 +1329,7 @@ impl SessionView {
                     .text_color(theme.muted)
                     .opacity(if has_draft { 1.0 } else { 0.55 })
                     .child(kbd_cap("Backspace", theme, &self.fonts))
-                    .child("стереть последнее слово"),
+                    .child(RECORD_HINT),
             )
     }
 
@@ -2149,6 +2167,11 @@ fn spawn_download(model_dir: PathBuf, base_url: String) -> mpsc::Receiver<Downlo
     receiver
 }
 
+/// Whether a key is a typing edit that resets the typing-pause deadline.
+fn typing_edit_key(key: Key) -> bool {
+    matches!(key, Key::Char(_) | Key::Backspace)
+}
+
 fn map_keystroke(keystroke: &gpui::Keystroke) -> Key {
     let modifiers = keystroke.modifiers;
     if modifiers.control || modifiers.alt || modifiers.platform {
@@ -2156,7 +2179,7 @@ fn map_keystroke(keystroke: &gpui::Keystroke) -> Key {
     }
     match keystroke.key.as_str() {
         "enter" => Key::Enter,
-        "space" => Key::Space,
+        "space" => Key::Char(' '),
         "escape" => Key::Escape,
         "backspace" => Key::Backspace,
         _ => {
@@ -2168,7 +2191,7 @@ fn map_keystroke(keystroke: &gpui::Keystroke) -> Key {
                 _ => None,
             };
             match typed.and_then(single_char) {
-                Some(sign) if matches!(sign, '.' | ',' | '!' | '?' | ';' | ':') => Key::Sign(sign),
+                Some(ch) if !ch.is_control() => Key::Char(ch),
                 _ => Key::Other,
             }
         }
@@ -2205,35 +2228,54 @@ mod tests {
     }
 
     #[test]
-    fn maps_named_keys_and_signs_in_us_and_ru_layouts() {
+    fn maps_named_keys_and_printable_characters_in_us_and_ru_layouts() {
         assert_eq!(map_keystroke(&stroke("enter", None)), Key::Enter);
-        assert_eq!(map_keystroke(&stroke("space", Some(" "))), Key::Space);
+        assert_eq!(map_keystroke(&stroke("space", Some(" "))), Key::Char(' '));
         assert_eq!(map_keystroke(&stroke("escape", None)), Key::Escape);
         assert_eq!(map_keystroke(&stroke("backspace", None)), Key::Backspace);
+
+        assert_eq!(map_keystroke(&stroke("a", Some("a"))), Key::Char('a'));
+        assert_eq!(map_keystroke(&stroke("a", Some("A"))), Key::Char('A'));
+        assert_eq!(
+            map_keystroke(&stroke("cyrillic_ef", Some("Ф"))),
+            Key::Char('Ф')
+        );
+        assert_eq!(
+            map_keystroke(&stroke("cyrillic_a", Some("ф"))),
+            Key::Char('ф')
+        );
+        assert_eq!(map_keystroke(&stroke("1", Some("1"))), Key::Char('1'));
+        assert_eq!(map_keystroke(&stroke("a", None)), Key::Char('a'));
 
         for sign in ['.', ',', '!', '?', ';', ':'] {
             let sign_text = sign.to_string();
             assert_eq!(
                 map_keystroke(&stroke(&sign_text, Some(&sign_text))),
-                Key::Sign(sign),
+                Key::Char(sign),
                 "typed sign {sign:?}"
             );
             assert_eq!(
                 map_keystroke(&stroke(&sign_text, None)),
-                Key::Sign(sign),
+                Key::Char(sign),
                 "fallback sign {sign:?}"
             );
         }
 
-        assert_eq!(map_keystroke(&stroke("a", Some("a"))), Key::Other);
-        assert_eq!(map_keystroke(&stroke("cyrillic_ef", Some("Ф"))), Key::Other);
+        assert_eq!(map_keystroke(&stroke("cyrillic_ef", None)), Key::Other);
         assert_eq!(map_keystroke(&stroke("f1", None)), Key::Other);
+        assert_eq!(map_keystroke(&stroke("tab", Some("\t"))), Key::Other);
+        assert_eq!(map_keystroke(&stroke("a", Some("\u{1}"))), Key::Other);
+        assert_eq!(
+            map_keystroke(&stroke("a", Some("ab"))),
+            Key::Other,
+            "multi-character composition is ignored"
+        );
     }
 
     #[test]
     fn modifiers_ignore_shortcuts_and_allow_shift() {
         for modifier in ["control", "alt", "platform"] {
-            let mut keystroke = stroke("?", Some("?"));
+            let mut keystroke = stroke("a", Some("a"));
             match modifier {
                 "control" => keystroke.modifiers.control = true,
                 "alt" => keystroke.modifiers.alt = true,
@@ -2241,9 +2283,37 @@ mod tests {
             }
             assert_eq!(map_keystroke(&keystroke), Key::Other, "modifier {modifier}");
         }
-        let mut shifted = stroke("?", Some("?"));
+        let mut shifted = stroke("a", Some("A"));
         shifted.modifiers.shift = true;
-        assert_eq!(map_keystroke(&shifted), Key::Sign('?'));
+        assert_eq!(map_keystroke(&shifted), Key::Char('A'));
+
+        let mut shifted_space = stroke("space", Some(" "));
+        shifted_space.modifiers.shift = true;
+        assert_eq!(map_keystroke(&shifted_space), Key::Char(' '));
+
+        let mut ctrl_space = stroke("space", Some(" "));
+        ctrl_space.modifiers.control = true;
+        assert_eq!(map_keystroke(&ctrl_space), Key::Other);
+    }
+
+    #[test]
+    fn typing_pause_is_configured_and_reset_only_by_typing_keys() {
+        assert_eq!(TYPING_PAUSE, Duration::from_millis(800));
+        assert!(typing_edit_key(Key::Backspace));
+        assert!(typing_edit_key(Key::Char('a')));
+        assert!(typing_edit_key(Key::Char(' ')));
+        assert!(!typing_edit_key(Key::Enter));
+        assert!(!typing_edit_key(Key::Escape));
+        assert!(!typing_edit_key(Key::Other));
+    }
+
+    #[test]
+    fn free_typing_copy_matches_spec() {
+        assert_eq!(RECORD_HINT, "стереть · печатай, что не выговорить");
+        assert_eq!(
+            WELCOME_LEAD,
+            "Привет! Это Мурлыка — я слушаю тебя и бережно записываю каждое слово, а что не выговорить — можно напечатать: я не перестану слушать."
+        );
     }
 
     #[test]
