@@ -74,6 +74,7 @@ pub fn run(setup: WindowSetup) -> anyhow::Result<()> {
             // Capture the focused target before our window opens so Windows
             // and macOS never remember murlyka itself.
             let focus_return = FocusReturn::capture();
+            let terminal_target = focus_return.is_terminal();
             let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -90,7 +91,7 @@ pub fn run(setup: WindowSetup) -> anyhow::Result<()> {
                 ..Default::default()
             };
             let opening = cx.open_window(options, move |window, cx| {
-                let view = cx.new(|cx| SessionView::new(cx, setup, focus_return));
+                let view = cx.new(|cx| SessionView::new(cx, setup, focus_return, terminal_target));
                 let focus = view.read(cx).focus_handle.clone();
                 window.focus(&focus, cx);
                 view.update(cx, |view, cx| {
@@ -147,6 +148,7 @@ struct SessionView {
     initial_effects: Vec<Effect>,
     focus_handle: FocusHandle,
     focus_return: Option<FocusReturn>,
+    terminal_target: bool,
     fonts: Fonts,
     config_dir: PathBuf,
     model_dir: PathBuf,
@@ -164,7 +166,12 @@ struct SessionView {
 }
 
 impl SessionView {
-    fn new(cx: &mut Context<Self>, setup: WindowSetup, focus_return: FocusReturn) -> Self {
+    fn new(
+        cx: &mut Context<Self>,
+        setup: WindowSetup,
+        focus_return: FocusReturn,
+        terminal_target: bool,
+    ) -> Self {
         let WindowSetup {
             state,
             config,
@@ -184,6 +191,7 @@ impl SessionView {
             initial_effects,
             focus_handle: cx.focus_handle(),
             focus_return: Some(focus_return),
+            terminal_target,
             fonts,
             config_dir,
             model_dir,
@@ -448,7 +456,7 @@ impl SessionView {
             cx.notify();
             return;
         };
-        match PreparedInsertion::prepare(text) {
+        match PreparedInsertion::prepare(text, self.terminal_target) {
             Ok(prepared) => {
                 // The window is removed now, so the last-window quit policy
                 // must not stop the event loop before the clipboard is restored.

@@ -14,27 +14,35 @@ const POINTER_ROOT_FOCUS: u32 = 1;
 #[derive(Debug)]
 pub struct FocusReturn {
     saved: Option<u32>,
+    terminal: bool,
 }
 
 #[cfg(target_os = "linux")]
 impl FocusReturn {
     /// Captures the currently focused X11 window, ignoring none, pointer root
-    /// and errors.
+    /// and errors, and classifies its `WM_CLASS` best-effort.
     pub fn capture() -> Self {
         use x11rb::protocol::xproto::ConnectionExt;
         use x11rb::rust_connection::RustConnection;
 
-        let saved = RustConnection::connect(None)
-            .ok()
-            .and_then(|(connection, _screen)| {
-                connection
-                    .get_input_focus()
-                    .ok()?
-                    .reply()
-                    .ok()
-                    .and_then(|reply| restorable_focus(reply.focus))
-            });
-        Self { saved }
+        let mut saved = None;
+        let mut terminal = false;
+        if let Ok((connection, _screen)) = RustConnection::connect(None) {
+            saved = connection
+                .get_input_focus()
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .and_then(|reply| restorable_focus(reply.focus));
+            if let Some(xid) = saved {
+                terminal = is_terminal_window(&connection, xid);
+            }
+        }
+        Self { saved, terminal }
+    }
+
+    /// Returns whether the remembered window looks like a terminal.
+    pub fn is_terminal(&self) -> bool {
+        self.terminal
     }
 
     /// Restores the saved window focus, falling back to pointer root when the
@@ -73,25 +81,70 @@ fn restorable_focus(focus: u32) -> Option<u32> {
     (focus != x11rb::NONE && focus != POINTER_ROOT_FOCUS).then_some(focus)
 }
 
+/// Best-effort check of an X11 window's `WM_CLASS` values for a terminal.
+#[cfg(target_os = "linux")]
+fn is_terminal_window(connection: &x11rb::rust_connection::RustConnection, window: u32) -> bool {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+
+    let Some(reply) = connection
+        .get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 1024)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+    else {
+        return false;
+    };
+    wm_class_is_terminal(&reply.value)
+}
+
+/// Checks the NUL-separated X11 `WM_CLASS` values for a terminal identifier.
+#[cfg(target_os = "linux")]
+fn wm_class_is_terminal(value: &[u8]) -> bool {
+    use murlyka_core::insert::is_terminal_identifier;
+
+    value
+        .split(|byte| *byte == 0)
+        .filter(|part| !part.is_empty())
+        .any(|part| is_terminal_identifier(&String::from_utf8_lossy(part)))
+}
+
 /// Remembers the Win32 window that had the foreground before the popup took it.
 #[cfg(target_os = "windows")]
 #[derive(Debug)]
 pub struct FocusReturn {
     saved: Option<isize>,
+    terminal: bool,
 }
 
 #[cfg(target_os = "windows")]
 impl FocusReturn {
-    /// Captures the current foreground window, ignoring a null handle.
+    /// Captures the current foreground window, ignoring a null handle, and
+    /// classifies its window class name best-effort.
     pub fn capture() -> Self {
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        use murlyka_core::insert::is_terminal_identifier;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
 
         // SAFETY: GetForegroundWindow has no preconditions and returns a null
         // handle when no window is in the foreground.
         let hwnd = unsafe { GetForegroundWindow() };
-        Self {
-            saved: (!hwnd.is_null()).then_some(hwnd as isize),
-        }
+        let saved = (!hwnd.is_null()).then_some(hwnd as isize);
+        let terminal = if saved.is_some() {
+            let mut buffer = [0u16; 256];
+            // SAFETY: `hwnd` is a non-null window handle returned above and
+            // `buffer` is a valid writable array of `buffer.len()` UTF-16
+            // code units; GetClassNameW writes at most that many units and
+            // returns the length written, or a non-positive value on failure.
+            let written = unsafe { GetClassNameW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
+            let len = usize::try_from(written).map_or(0, |len| len.min(buffer.len()));
+            len > 0 && is_terminal_identifier(&String::from_utf16_lossy(&buffer[..len]))
+        } else {
+            false
+        };
+        Self { saved, terminal }
+    }
+
+    /// Returns whether the remembered window looks like a terminal.
+    pub fn is_terminal(&self) -> bool {
+        self.terminal
     }
 
     /// Restores the saved window if it still exists; a vanished target is ignored.
@@ -118,20 +171,40 @@ impl FocusReturn {
 #[derive(Debug)]
 pub struct FocusReturn {
     pid: Option<i32>,
+    terminal: bool,
 }
 
 #[cfg(target_os = "macos")]
 impl FocusReturn {
-    /// Captures the process id of the frontmost application.
+    /// Captures the process id of the frontmost application and classifies its
+    /// bundle identifier and localized name best-effort.
     pub fn capture() -> Self {
+        use murlyka_core::insert::is_terminal_identifier;
         use objc2_app_kit::NSWorkspace;
 
-        let pid = NSWorkspace::sharedWorkspace()
-            .frontmostApplication()
-            .map(|app| app.processIdentifier());
+        let Some(app) = NSWorkspace::sharedWorkspace().frontmostApplication() else {
+            return Self {
+                pid: None,
+                terminal: false,
+            };
+        };
+        let pid = app.processIdentifier();
+        let terminal = [
+            app.bundleIdentifier().map(|value| value.to_string()),
+            app.localizedName().map(|value| value.to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|identifier| is_terminal_identifier(&identifier));
         Self {
-            pid: pid.filter(|pid| *pid >= 0),
+            pid: (pid >= 0).then_some(pid),
+            terminal,
         }
+    }
+
+    /// Returns whether the remembered application looks like a terminal.
+    pub fn is_terminal(&self) -> bool {
+        self.terminal
     }
 
     /// Reactivates the saved application if it is still running.
@@ -161,6 +234,11 @@ impl FocusReturn {
 
     /// No-op restore for platforms without a focus adapter.
     pub fn restore(self) {}
+
+    /// Unknown targets keep the default paste shortcut.
+    pub fn is_terminal(&self) -> bool {
+        false
+    }
 }
 
 /// Gives the window X11 keyboard focus when the target is an X11 window.
@@ -211,5 +289,14 @@ mod tests {
         assert_eq!(restorable_focus(0), None);
         assert_eq!(restorable_focus(POINTER_ROOT_FOCUS), None);
         assert_eq!(restorable_focus(6291468), Some(6291468));
+    }
+
+    #[test]
+    fn wm_class_is_terminal_matches_nul_separated_identifiers() {
+        assert!(wm_class_is_terminal(b"herdr-app\0Herdr\0"));
+        assert!(wm_class_is_terminal(b"kitty\0kitty\0"));
+        assert!(wm_class_is_terminal(b"herdr-app\0H\xff\0"));
+        assert!(!wm_class_is_terminal(b"gedit\0Gedit\0"));
+        assert!(!wm_class_is_terminal(b""));
     }
 }
