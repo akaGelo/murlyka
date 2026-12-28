@@ -104,26 +104,18 @@ fn label_devices(raw: Vec<RawInputDevice>, default_id: Option<&str>) -> Vec<Inpu
 ///
 /// Captured audio stays in memory and is never written to disk. Dropping the
 /// value stops and releases the stream.
-#[expect(
-    dead_code,
-    reason = "capture is started by the session loop in record-window"
-)]
 pub struct Capture {
-    stream: Stream,
+    _stream: Stream,
     errors: mpsc::Receiver<AudioError>,
 }
 
-#[expect(
-    dead_code,
-    reason = "capture is started by the session loop in record-window"
-)]
 impl Capture {
     /// Starts capturing from the stored device, or the system default when
     /// `device_id` is `None` or no longer available.
     ///
     /// `on_samples` runs on the audio callback thread and receives 16 kHz mono
     /// chunks. Asynchronous stream errors are available through
-    /// [`Capture::try_error`] and [`Capture::errors`].
+    /// [`Capture::try_error`].
     ///
     /// # Errors
     ///
@@ -167,14 +159,9 @@ impl Capture {
             .map_err(classify_cpal_error)?;
         stream.play().map_err(classify_cpal_error)?;
         Ok(Self {
-            stream,
+            _stream: stream,
             errors: error_rx,
         })
-    }
-
-    /// Receiver of asynchronous stream errors.
-    pub fn errors(&self) -> &mpsc::Receiver<AudioError> {
-        &self.errors
     }
 
     /// Returns the next stream error, if one has been reported.
@@ -191,10 +178,6 @@ impl Capture {
 }
 
 /// Resolves the stored or default input device by its system id.
-#[expect(
-    dead_code,
-    reason = "used by Capture::start, which record-window wires in"
-)]
 fn open_device(host: &Host, device_id: Option<&str>) -> Result<Device, AudioError> {
     let available: Vec<String> = host
         .input_devices()
