@@ -93,7 +93,9 @@ wayland_restore_token = "…"      # появляется после перво�
 по-прежнему определяются автоматически по классу окна, а чипа способа вставки
 нет.
 
-## Установка (Linux x86_64)
+## Установка
+
+### Linux x86_64
 
 Готовая сборка публикуется в GitHub Releases: [последний релиз](https://github.com/akaGelo/murlyka/releases/latest).
 Устанавливается одной командой:
@@ -122,10 +124,13 @@ export PATH="$HOME/.local/bin:$PATH"
 ```sh
 curl -fsSLO https://github.com/akaGelo/murlyka/releases/latest/download/murlyka-x86_64-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/akaGelo/murlyka/releases/latest/download/SHA256SUMS
-sha256sum -c SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
 tar -xzf murlyka-x86_64-unknown-linux-gnu.tar.gz
 ./murlyka-x86_64-unknown-linux-gnu/murlyka --version
 ```
+
+`SHA256SUMS` содержит контрольные суммы всех архивов релиза и
+`install-linux.sh`; `--ignore-missing` проверяет только скачанный Linux-архив.
 
 В архиве лежат `murlyka`, `libsherpa-onnx-c-api.so`, `libonnxruntime.so`,
 `LICENSE`, `THIRD_PARTY.md`, `LICENSES/` и этот `README.md`. Бинарник ищет
@@ -133,8 +138,64 @@ tar -xzf murlyka-x86_64-unknown-linux-gnu.tar.gz
 `LD_LIBRARY_PATH`, пока он лежит в одном каталоге с `.so`; отдельно от
 библиотек `murlyka` не запускайте.
 
-Для Windows и macOS готовых бинарников пока нет — их нужно собирать из
-исходников (см. ниже).
+### macOS
+
+Готовые архивы для Apple Silicon и Intel лежат в [последнем релизе](https://github.com/akaGelo/murlyka/releases/latest):
+`murlyka-aarch64-apple-darwin.zip` (arm64) и `murlyka-x86_64-apple-darwin.zip`
+(x86_64). Архитектуру можно посмотреть командой `uname -m`: `arm64` — Apple
+Silicon, `x86_64` — Intel.
+
+```sh
+unzip murlyka-aarch64-apple-darwin.zip
+mv Murlyka.app /Applications/
+xattr -dr com.apple.quarantine /Applications/Murlyka.app
+open -na /Applications/Murlyka.app
+```
+
+Приложение собрано как `Murlyka.app` с постоянным идентификатором
+`com.akagelo.murlyka` и подписано ad-hoc (без Apple Developer ID и
+нотаризации), поэтому Gatekeeper при первом запуске не пропустит его. Снять
+карантин можно командой `xattr -dr com.apple.quarantine` выше, а можно открыть
+«Системные настройки» → «Конфиденциальность и безопасность» и нажать «Всё равно
+открыть» (Open Anyway). При первом запуске выдайте разрешения **Микрофон**,
+**Универсальный доступ** (Accessibility) и **Мониторинг ввода** (Input
+Monitoring). Мурлыка — фоновое приложение без значка в Dock (`LSUIElement`).
+
+Ad-hoc подпись меняется с каждой сборкой, поэтому после обновления macOS может
+попросить выдать разрешения на микрофон, Accessibility и Input Monitoring
+заново. Версия без `DYLD_LIBRARY_PATH` проверяется так:
+
+```sh
+/Applications/Murlyka.app/Contents/MacOS/murlyka --version
+```
+
+### Windows x86_64
+
+Скачайте `murlyka-x86_64-pc-windows-msvc.zip` из [последнего релиза](https://github.com/akaGelo/murlyka/releases/latest)
+и распакуйте. Установщика нет: это переносная папка
+`murlyka-x86_64-pc-windows-msvc` с `murlyka.exe`, `sherpa-onnx-c-api.dll`,
+`onnxruntime.dll`, `LICENSE`, `THIRD_PARTY.md`, `LICENSES/` и этим `README.md`.
+Запускайте `murlyka.exe` из папки, не отделяя от DLL.
+
+Если архив скачан из интернета, SmartScreen может показать «Windows защитила
+ваш компьютер» (Windows protected your PC): нажмите «Подробнее» (More info) →
+«Выполнить в любом случае» (Run anyway). Метку интернета можно снять заранее:
+откройте свойства архива или `murlyka.exe` → «Разблокировать» (Unblock) либо
+выполните в PowerShell:
+
+```powershell
+Unblock-File .\murlyka-x86_64-pc-windows-msvc.zip
+```
+
+Проверка версии:
+
+```powershell
+.\murlyka-x86_64-pc-windows-msvc\murlyka.exe --version
+```
+
+На чистой Windows может понадобиться Microsoft Visual C++ Redistributable
+2015–2022 (x64): без него возможна ошибка об отсутствии `VCRUNTIME140.dll` или
+`VCRUNTIME140_1.dll`.
 
 ## Первый запуск и скачивание модели
 
@@ -240,12 +301,73 @@ LD_LIBRARY_PATH="$PWD/../sherpa-onnx/build/lib" ./target/debug/murlyka
 SHERPA_ONNX_LIB_DIR="$PWD/../sherpa-onnx/build/lib" scripts/package-linux.sh
 ```
 
-Для сборки на Windows и macOS логика та же: соберите sherpa-onnx с C API под
-свою ОС, укажите `SHERPA_ONNX_LIB_DIR` и соберите `cargo build --release
---features sherpa`. На Windows положите DLL рядом с `.exe`. На macOS
-разделяемые библиотеки рядом с бинарником сами не найдутся — соберите с
-`RUSTFLAGS='-C link-arg=-Wl,-rpath,@loader_path'` или запускайте с
-`DYLD_LIBRARY_PATH`.
+Для сборки на macOS нужны те же флаги CMake, но с
+`-DCMAKE_BUILD_RPATH='@loader_path'`, а `libonnxruntime.dylib` кладётся рядом с
+`libsherpa-onnx-c-api.dylib`:
+
+```sh
+git clone https://github.com/ai-babai/sherpa-onnx.git
+cd sherpa-onnx
+git checkout ec02f3b084646ae816bf336cc45f5c224bf5ab17
+cmake -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_SHARED_LIBS=ON \
+  -DSHERPA_ONNX_ENABLE_BINARY=OFF \
+  -DSHERPA_ONNX_ENABLE_C_API=ON \
+  -DSHERPA_ONNX_ENABLE_PYTHON=OFF \
+  -DSHERPA_ONNX_ENABLE_TESTS=OFF \
+  -DSHERPA_ONNX_ENABLE_CHECK=OFF \
+  -DSHERPA_ONNX_ENABLE_PORTAUDIO=OFF \
+  -DSHERPA_ONNX_ENABLE_JNI=OFF \
+  -DSHERPA_ONNX_ENABLE_GPU=OFF \
+  -DSHERPA_ONNX_ENABLE_TTS=ON \
+  -DSHERPA_ONNX_ENABLE_SPEAKER_DIARIZATION=ON \
+  -DCMAKE_BUILD_RPATH='@loader_path'
+cmake --build build --target sherpa-onnx-c-api --parallel 4
+cp build/_deps/onnxruntime-src/lib/libonnxruntime.dylib build/lib/
+```
+
+Затем в каталоге Мурлыки:
+
+```sh
+SHERPA_ONNX_LIB_DIR="$PWD/../sherpa-onnx/build/lib" \
+  RUSTFLAGS='-C link-arg=-Wl,-rpath,@loader_path' \
+  cargo build --release --locked --features sherpa
+SHERPA_ONNX_LIB_DIR="$PWD/../sherpa-onnx/build/lib" scripts/package-macos.sh
+```
+
+Для сборки на Windows CMake запускается с `-A x64` и `--config Release`;
+`sherpa-onnx-c-api.lib`, `onnxruntime.lib` и `onnxruntime.dll` должны лежать в
+`sherpa-build\bin\Release` рядом с `sherpa-onnx-c-api.dll` — эта папка
+передаётся в `SHERPA_ONNX_LIB_DIR`:
+
+```powershell
+cmake -S sherpa-src -B sherpa-build -A x64 `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DBUILD_SHARED_LIBS=ON `
+  -DSHERPA_ONNX_ENABLE_BINARY=OFF `
+  -DSHERPA_ONNX_ENABLE_C_API=ON `
+  -DSHERPA_ONNX_ENABLE_PYTHON=OFF `
+  -DSHERPA_ONNX_ENABLE_TESTS=OFF `
+  -DSHERPA_ONNX_ENABLE_CHECK=OFF `
+  -DSHERPA_ONNX_ENABLE_PORTAUDIO=OFF `
+  -DSHERPA_ONNX_ENABLE_JNI=OFF `
+  -DSHERPA_ONNX_ENABLE_GPU=OFF `
+  -DSHERPA_ONNX_ENABLE_TTS=ON `
+  -DSHERPA_ONNX_ENABLE_SPEAKER_DIARIZATION=ON
+cmake --build sherpa-build --config Release --target sherpa-onnx-c-api --parallel 4
+$bin = "sherpa-build\bin\Release"
+Copy-Item sherpa-build\lib\Release\sherpa-onnx-c-api.lib $bin
+Copy-Item sherpa-build\_deps\onnxruntime-src\lib\onnxruntime.lib $bin
+Copy-Item sherpa-build\_deps\onnxruntime-src\lib\onnxruntime.dll $bin
+$env:SHERPA_ONNX_LIB_DIR = (Resolve-Path $bin)
+cargo build --release --locked --features sherpa
+pwsh -NoProfile -File scripts/package-windows.ps1
+```
+
+Релизные архивы собирают скрипты `scripts/package-macos.sh` и
+`scripts/package-windows.ps1`; они же проверяют `--version` и `codesign`/rpath
+macOS.
 
 ## Настройка хоткея в ОС
 
@@ -268,19 +390,23 @@ Shortcuts → `+`; имя `Murlyka`, команда `~/.local/bin/murlyka`, вы
 Command or Action; имя `Murlyka`, команда `~/.local/bin/murlyka`, назначьте
 сочетание.
 
-**Windows:** в PowerToys Keyboard Manager (Remap a shortcut) можно переназначить
-свободное сочетание; запуск самого `murlyka.exe` удобно повесить на ярлык с
-«Быстрым вызовом» (Properties → Shortcut → Shortcut key). Готового
-бинарника для Windows пока нет — соберите из исходников.
+**Windows:** распакуйте `murlyka-x86_64-pc-windows-msvc.zip` и создайте ярлык
+на `murlyka.exe` в папке `murlyka-x86_64-pc-windows-msvc`; в свойствах ярлыка
+(Properties → Shortcut → Shortcut key) назначьте сочетание клавиш. В PowerToys
+Keyboard Manager (Remap a shortcut) можно переназначить свободное сочетание на
+запуск этого ярлыка. Не переносите `murlyka.exe` отдельно от DLL.
 
 **macOS:** приложение «Быстрые команды» (Shortcuts) → новая быстрая команда →
-«Выполнить скрипт оболочки» (Run Shell Script) с путём к `murlyka` (например,
-`~/.local/bin/murlyka`), затем в свойствах команды назначьте ей сочетание
-клавиш. При первом запуске выдайте разрешения **Микрофон**, **Универсальный
-доступ** (Accessibility) и **Мониторинг ввода** (Input Monitoring). Без
-доступа к микрофону покажется экран «Не слышу микрофон» с кнопкой
-«Повторить»; без Accessibility/Input Monitoring вставка не сработает и
-покажется экран «Не получилось вставить» с повтором.
+«Выполнить скрипт оболочки» (Run Shell Script) с командой
+`open -na Murlyka.app` (для приложения в `/Applications` —
+`open -na /Applications/Murlyka.app`), затем в свойствах команды назначьте ей
+сочетание клавиш. Запуск через `open -na` даёт Мурлыке постоянную идентичность
+`com.akagelo.murlyka`, поэтому разрешения **Микрофон**, **Универсальный
+доступ** (Accessibility) и **Мониторинг ввода** (Input Monitoring) выдаются
+самому приложению. Без доступа к микрофону покажется экран «Не слышу
+микрофон» с кнопкой «Повторить»; без Accessibility/Input Monitoring вставка не
+сработает и покажется экран «Не получилось вставить» с повтором. После
+обновления ad-hoc сборки разрешения может понадобиться выдать заново.
 
 ## Приватность
 
@@ -295,6 +421,11 @@ Command or Action; имя `Murlyka`, команда `~/.local/bin/murlyka`, на
 
 ## Ограничения и разрешения
 
+- **Платформы:** релизные архивы есть для Linux x86_64, macOS arm64/x86_64 и
+  Windows x86_64. Linux arm64, Windows arm64 и универсальный macOS-бинарник не
+  выпускаются; Windows x86_64 на ARM запускается в эмуляции.
+- **Подпись:** macOS-приложение подписано ad-hoc (без Developer ID и
+  нотаризации), Windows-архив не подписан и не содержит установщика.
 - **Linux, окно:** интерфейс работает через X11/XWayland, нативного
   Wayland-оверлея нет. В Wayland-сессии окно открывается через XWayland, а
   вставка идёт через портал `RemoteDesktop` с разовым диалогом «Allow Remote
@@ -323,10 +454,22 @@ Command or Action; имя `Murlyka`, команда `~/.local/bin/murlyka`, на
   системными — внешний вид зависит от установленных шрифтов.
 - **Одна сессия:** повторный запуск во время активной диктовки ничего не
   делает и завершается с кодом 0.
-- **Сеть:** первый запуск требует интернет для скачивания ~259 МБ модели;
-  Windows/macOS-бинарников пока нет.
+- **Сеть:** первый запуск требует интернет для скачивания ~259 МБ модели.
+
+## Проверка на платформах
+
+- **Linux x86_64:** проверено вживую — диктовка, вставка, установка скриптом.
+- **macOS (arm64, x86_64):** релизный workflow (`workflow_dispatch`) собирает
+  `Murlyka.app` и при сборке проверяет ad-hoc подпись (`codesign`),
+  `@loader_path` (`otool`) и `--version`; живой GUI-прогон на Mac пока не
+  проводился.
+- **Windows x86_64:** релизный workflow собирает архив и при сборке проверяет
+  `murlyka.exe --version`; живой GUI-прогон пока не проводился.
 
 ## Ручной чек-лист
+
+Пункты ниже проверены вживую на Linux; для macOS и Windows релизный workflow
+проверяет только сборку, подпись macOS и `--version`.
 
 1. `murlyka --version` печатает `murlyka 0.2.0` и не требует `LD_LIBRARY_PATH`.
 2. Первый запуск без модели показывает загрузку в МБ и процентах, затем
@@ -355,6 +498,15 @@ Command or Action; имя `Murlyka`, команда `~/.local/bin/murlyka`, на
     «Ctrl+Shift+V — терминалы» вставляет в ptyxis и Claude Code, «Ctrl+V —
     окна» — в zenity. Esc возвращает фокус в прежнее Wayland-окно, выбор в
     чипе сохраняется в `paste_shortcut`.
+13. macOS: после `unzip` и переноса `Murlyka.app` в `/Applications`
+    `codesign --verify --deep --strict /Applications/Murlyka.app` проходит,
+    `/Applications/Murlyka.app/Contents/MacOS/murlyka --version` работает без
+    `DYLD_LIBRARY_PATH`, а вызов `open -na Murlyka.app` из Shortcuts открывает
+    окно.
+14. Windows: после распаковки
+    `murlyka-x86_64-pc-windows-msvc\murlyka.exe --version` печатает
+    `murlyka 0.2.0`; при первом запуске SmartScreen обходится через
+    «Подробнее» → «Выполнить в любом случае».
 
 ## Лицензия
 

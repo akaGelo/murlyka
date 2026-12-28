@@ -3,9 +3,10 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   linux-x86_64:
@@ -30,7 +31,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: sherpa-build
-          key: sherpa-capi-${{ runner.os }}-ec02f3b
+          key: sherpa-capi-linux-x86_64-ec02f3b-v1
       - name: Build pinned sherpa-onnx fork (C API)
         run: |
           cmake -S sherpa-src -B sherpa-build \
@@ -54,21 +55,233 @@ jobs:
           RUSTFLAGS='-C link-arg=-Wl,-rpath,$ORIGIN' cargo build --release --locked --features sherpa
       - name: Package Linux release
         run: scripts/package-linux.sh
+      - name: Upload Linux release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: murlyka-x86_64-unknown-linux-gnu
+          path: dist/murlyka-x86_64-unknown-linux-gnu.tar.gz
+          if-no-files-found: error
+
+  macos-aarch64:
+    name: macos-aarch64
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      SHERPA_ONNX_LIB_DIR: ${{ github.workspace }}/sherpa-build/lib
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - name: Checkout pinned sherpa-onnx fork
+        run: |
+          git clone --branch feature/gigaam-v4-streaming https://github.com/ai-babai/sherpa-onnx.git sherpa-src
+          cd sherpa-src
+          git checkout ec02f3b084646ae816bf336cc45f5c224bf5ab17
+      - name: Cache sherpa-onnx build
+        uses: actions/cache@v4
+        with:
+          path: sherpa-build
+          key: sherpa-capi-macos-aarch64-ec02f3b-v1
+      - name: Build pinned sherpa-onnx fork (C API)
+        run: |
+          cmake -S sherpa-src -B sherpa-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON \
+            -DSHERPA_ONNX_ENABLE_BINARY=OFF \
+            -DSHERPA_ONNX_ENABLE_C_API=ON \
+            -DSHERPA_ONNX_ENABLE_PYTHON=OFF \
+            -DSHERPA_ONNX_ENABLE_TESTS=OFF \
+            -DSHERPA_ONNX_ENABLE_CHECK=OFF \
+            -DSHERPA_ONNX_ENABLE_PORTAUDIO=OFF \
+            -DSHERPA_ONNX_ENABLE_JNI=OFF \
+            -DSHERPA_ONNX_ENABLE_GPU=OFF \
+            -DSHERPA_ONNX_ENABLE_TTS=ON \
+            -DSHERPA_ONNX_ENABLE_SPEAKER_DIARIZATION=ON \
+            -DCMAKE_BUILD_RPATH='@loader_path'
+          cmake --build sherpa-build --target sherpa-onnx-c-api --parallel 2
+          cp sherpa-build/_deps/onnxruntime-src/lib/libonnxruntime.dylib sherpa-build/lib/
+      - name: Build release binary
+        run: |
+          RUSTFLAGS='-C link-arg=-Wl,-rpath,@loader_path' cargo build --release --locked --features sherpa
+      - name: Package macOS release
+        run: scripts/package-macos.sh
+      - name: Upload macOS arm64 release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: murlyka-aarch64-apple-darwin
+          path: dist/murlyka-aarch64-apple-darwin.zip
+          if-no-files-found: error
+
+  macos-x86_64:
+    name: macos-x86_64
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      SHERPA_ONNX_LIB_DIR: ${{ github.workspace }}/sherpa-build/lib
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - name: Checkout pinned sherpa-onnx fork
+        run: |
+          git clone --branch feature/gigaam-v4-streaming https://github.com/ai-babai/sherpa-onnx.git sherpa-src
+          cd sherpa-src
+          git checkout ec02f3b084646ae816bf336cc45f5c224bf5ab17
+      - name: Cache sherpa-onnx build
+        uses: actions/cache@v4
+        with:
+          path: sherpa-build
+          key: sherpa-capi-macos-x86_64-ec02f3b-v1
+      - name: Build pinned sherpa-onnx fork (C API)
+        run: |
+          cmake -S sherpa-src -B sherpa-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON \
+            -DSHERPA_ONNX_ENABLE_BINARY=OFF \
+            -DSHERPA_ONNX_ENABLE_C_API=ON \
+            -DSHERPA_ONNX_ENABLE_PYTHON=OFF \
+            -DSHERPA_ONNX_ENABLE_TESTS=OFF \
+            -DSHERPA_ONNX_ENABLE_CHECK=OFF \
+            -DSHERPA_ONNX_ENABLE_PORTAUDIO=OFF \
+            -DSHERPA_ONNX_ENABLE_JNI=OFF \
+            -DSHERPA_ONNX_ENABLE_GPU=OFF \
+            -DSHERPA_ONNX_ENABLE_TTS=ON \
+            -DSHERPA_ONNX_ENABLE_SPEAKER_DIARIZATION=ON \
+            -DCMAKE_BUILD_RPATH='@loader_path'
+          cmake --build sherpa-build --target sherpa-onnx-c-api --parallel 4
+          cp sherpa-build/_deps/onnxruntime-src/lib/libonnxruntime.dylib sherpa-build/lib/
+      - name: Build release binary
+        run: |
+          RUSTFLAGS='-C link-arg=-Wl,-rpath,@loader_path' cargo build --release --locked --features sherpa
+      - name: Package macOS release
+        run: scripts/package-macos.sh
+      - name: Upload macOS x86_64 release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: murlyka-x86_64-apple-darwin
+          path: dist/murlyka-x86_64-apple-darwin.zip
+          if-no-files-found: error
+
+  windows-x86_64:
+    name: windows-x86_64
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      SHERPA_ONNX_LIB_DIR: ${{ github.workspace }}/sherpa-build/bin/Release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - name: Checkout pinned sherpa-onnx fork
+        run: |
+          git clone --branch feature/gigaam-v4-streaming https://github.com/ai-babai/sherpa-onnx.git sherpa-src
+          cd sherpa-src
+          git checkout ec02f3b084646ae816bf336cc45f5c224bf5ab17
+      - name: Cache sherpa-onnx build
+        uses: actions/cache@v4
+        with:
+          path: sherpa-build
+          key: sherpa-capi-windows-x86_64-ec02f3b-v1
+      - name: Build pinned sherpa-onnx fork (C API)
+        run: |
+          $cmakeArgs = @(
+            "-S", "sherpa-src",
+            "-B", "sherpa-build",
+            "-A", "x64",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DBUILD_SHARED_LIBS=ON",
+            "-DSHERPA_ONNX_ENABLE_BINARY=OFF",
+            "-DSHERPA_ONNX_ENABLE_C_API=ON",
+            "-DSHERPA_ONNX_ENABLE_PYTHON=OFF",
+            "-DSHERPA_ONNX_ENABLE_TESTS=OFF",
+            "-DSHERPA_ONNX_ENABLE_CHECK=OFF",
+            "-DSHERPA_ONNX_ENABLE_PORTAUDIO=OFF",
+            "-DSHERPA_ONNX_ENABLE_JNI=OFF",
+            "-DSHERPA_ONNX_ENABLE_GPU=OFF",
+            "-DSHERPA_ONNX_ENABLE_TTS=ON",
+            "-DSHERPA_ONNX_ENABLE_SPEAKER_DIARIZATION=ON"
+          )
+          cmake @cmakeArgs
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
+          cmake --build sherpa-build --config Release --target sherpa-onnx-c-api --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw "cmake build failed" }
+          $binDir = "sherpa-build/bin/Release"
+          $apiLib = "sherpa-build/lib/Release/sherpa-onnx-c-api.lib"
+          $ortDir = "sherpa-build/_deps/onnxruntime-src/lib"
+          $ortLib = Join-Path $ortDir "onnxruntime.lib"
+          $ortDll = Join-Path $ortDir "onnxruntime.dll"
+          foreach ($required in @("$binDir/sherpa-onnx-c-api.dll", $apiLib, $ortLib, $ortDll)) {
+            if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+              throw "missing $required after sherpa-onnx build"
+            }
+          }
+          Copy-Item -LiteralPath $apiLib -Destination $binDir -Force
+          Copy-Item -LiteralPath $ortLib -Destination $binDir -Force
+          Copy-Item -LiteralPath $ortDll -Destination $binDir -Force
+      - name: Build release binary
+        run: cargo build --release --locked --features sherpa
+      - name: Package Windows release
+        run: pwsh -NoProfile -File scripts/package-windows.ps1
+      - name: Upload Windows release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: murlyka-x86_64-pc-windows-msvc
+          path: dist/murlyka-x86_64-pc-windows-msvc.zip
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: [linux-x86_64, macos-aarch64, macos-x86_64, windows-x86_64]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    concurrency:
+      group: release-publish-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Build SHA256SUMS
+        run: |
+          cp scripts/install-linux.sh dist/install-linux.sh
+          cd dist
+          sha256sum \
+            murlyka-x86_64-unknown-linux-gnu.tar.gz \
+            murlyka-aarch64-apple-darwin.zip \
+            murlyka-x86_64-apple-darwin.zip \
+            murlyka-x86_64-pc-windows-msvc.zip \
+            install-linux.sh | LC_ALL=C sort -k2 > SHA256SUMS
+          cat SHA256SUMS
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cd dist
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" \
-              dist/murlyka-x86_64-unknown-linux-gnu.tar.gz \
-              dist/SHA256SUMS \
-              scripts/install-linux.sh \
+              murlyka-x86_64-unknown-linux-gnu.tar.gz \
+              murlyka-aarch64-apple-darwin.zip \
+              murlyka-x86_64-apple-darwin.zip \
+              murlyka-x86_64-pc-windows-msvc.zip \
+              SHA256SUMS \
+              install-linux.sh \
               --clobber
           else
             gh release create "$GITHUB_REF_NAME" \
-              dist/murlyka-x86_64-unknown-linux-gnu.tar.gz \
-              dist/SHA256SUMS \
-              scripts/install-linux.sh \
+              murlyka-x86_64-unknown-linux-gnu.tar.gz \
+              murlyka-aarch64-apple-darwin.zip \
+              murlyka-x86_64-apple-darwin.zip \
+              murlyka-x86_64-pc-windows-msvc.zip \
+              SHA256SUMS \
+              install-linux.sh \
               --title "Мурлыка $GITHUB_REF_NAME" \
               --generate-notes
           fi
