@@ -1,0 +1,324 @@
+# Мурлыка
+
+Локальная диктовка на русском и английском для Linux, Windows и macOS: одна
+нативная бинарная программа, которую запускает хоткей операционной системы.
+Мурлыка слушает микрофон, показывает живой черновик в окне 408×468 и по
+Enter/Space вставляет готовый текст в окно, которое было в фокусе до запуска,
+после чего завершает работу. Без настроек, трея, истории и облака.
+
+<p align="center">
+  <img src="docs/screenshots/welcome.png" width="230" alt="Знакомство">
+  <img src="docs/screenshots/recording.png" width="230" alt="Запись: слушаю">
+  <img src="docs/screenshots/download.png" width="230" alt="Загрузка модели">
+  <img src="docs/screenshots/no-mic.png" width="230" alt="Не слышу микрофон">
+</p>
+
+Это настоящие кадры окна Мурлыки (408×468). Светлая тема «Тихий сад» и тёмная
+«Тёплый вечер» выбираются по системной теме оформления.
+
+Интерактивный макет со всеми состояниями окна и переключателем тёмной/светлой
+темы: [`docs/mockup.html`](docs/mockup.html) — откройте файл в браузере. Это
+макет для знакомства с интерфейсом, а не само приложение.
+
+## Что это
+
+- **Один бинарник, один запуск — одна диктовка.** Хоткей в ОС запускает
+  `murlyka`; после вставки текста или отмены процесс завершается. Ни трея, ни
+  фонового демона, ни глобальных перехватов клавиатуры.
+- **Распознавание полностью локальное** на CPU: GigaAM-v4 ONNX
+  `rnnt-streaming-640ms` (INT8, блоки 640 мс, русский и английский в одном
+  потоке, без переключения языка). Пунктуация, регистр и цифры — от модели.
+- **Живой черновик** обновляется по мере речи; слова можно стирать и дописывать
+  знаки до фиксации текста.
+- **Одна активная сессия на пользователя:** повторный запуск во время сессии
+  молча завершается с кодом 0 и ничего не меняет.
+- **Одно окно 408×468** без рамки и украшений, всегда поверх остальных.
+- **Нет истории, словарей, LLM-обработки, облака, настроек, трея, автозапуска,
+  автообновления и телеметрии.**
+
+## Управление и клавиши
+
+| Клавиши | Действие |
+| --- | --- |
+| Enter / Space | завершить диктовку и вставить текст (если черновик не пуст) |
+| Esc | отменить сессию без вставки; если открыт список микрофонов — сначала закрыть его |
+| Backspace | удалить последнее слово черновика (вместе со знаками) |
+| `.,!?;:` | дописать знак в конец непустого черновика |
+
+Клавиши работают в английской и русской раскладках. Повторный тот же знак в
+конце черновика игнорируется. Enter/Space на пустом черновике не завершают
+сессию, а показывают подсказку «пока пусто — скажи что-нибудь…». Удалённые
+слова не возвращаются при следующих обновлениях черновика.
+
+Чип микрофона в нижней части окна открывает список устройств «откуда слушать?»
+с системными именами, отметками устройства по умолчанию и выбранного
+микрофона. Выбор сохраняется в `config.toml`. В этом списке есть пункт
+«Не вижу микрофон».
+
+## Установка (Linux x86_64)
+
+Готовая сборка публикуется в GitHub Releases: [последний релиз](https://github.com/akaGelo/murlyka/releases/latest).
+Устанавливается одной командой:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/akaGelo/murlyka/main/scripts/install-linux.sh | sh
+```
+
+Скрипт проверяет, что ОС — Linux x86_64, скачивает
+`murlyka-x86_64-unknown-linux-gnu.tar.gz` и `SHA256SUMS`, сверяет SHA256,
+распаковывает всё в `~/.local/lib/murlyka/` и создаёт симлинк
+`~/.local/bin/murlyka -> ../lib/murlyka/murlyka`. В конце печатается
+установленная версия (`murlyka 0.1.0`). Если `~/.local/bin` нет в `PATH`:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Другой каталог установки задаётся переменной `MURLYKA_INSTALL_PREFIX`
+(например, `curl … | MURLYKA_INSTALL_PREFIX="$HOME/.local" sh`), а адрес
+зеркала релиза для локальной проверки — `MURLYKA_RELEASE_BASE`. Готовый
+бинарник собран на Ubuntu 24.04 и рассчитан на Linux x86_64 с glibc 2.39+.
+
+Ручная установка из архива релиза:
+
+```sh
+curl -fsSLO https://github.com/akaGelo/murlyka/releases/latest/download/murlyka-x86_64-unknown-linux-gnu.tar.gz
+curl -fsSLO https://github.com/akaGelo/murlyka/releases/latest/download/SHA256SUMS
+sha256sum -c SHA256SUMS
+tar -xzf murlyka-x86_64-unknown-linux-gnu.tar.gz
+./murlyka-x86_64-unknown-linux-gnu/murlyka --version
+```
+
+В архиве лежат `murlyka`, `libsherpa-onnx-c-api.so`, `libonnxruntime.so`,
+`LICENSE`, `THIRD_PARTY.md`, `LICENSES/` и этот `README.md`. Бинарник ищет
+библиотеки рядом с собой (`$ORIGIN`), поэтому запускать его можно без
+`LD_LIBRARY_PATH`, пока он лежит в одном каталоге с `.so`; отдельно от
+библиотек `murlyka` не запускайте.
+
+Для Windows и macOS готовых бинарников пока нет — их нужно собирать из
+исходников (см. ниже).
+
+## Первый запуск и скачивание модели
+
+При первом запуске Мурлыка сама скачивает модель распознавания:
+
+- **GigaAM-v4 ONNX `rnnt-streaming-640ms`**, INT8, ревизия
+  `b383b237364db47ff2e0682cde51be5396c97b7b` из
+  [`ai-babai/gigaam-v4-onnx`](https://huggingface.co/ai-babai/gigaam-v4-onnx);
+- **13 файлов, 259 064 265 байт (~259 МБ)**; каждый файл проверяется по
+  закреплённому SHA256, скачивание идёт в `.part` и переименовывается только
+  после проверки;
+- прогресс показывается в окне в мегабайтах и процентах; при ошибке сети или
+  контрольной суммы появляется экран «Слух не скачался» с кнопкой
+  «Попробовать снова».
+
+Где хранятся файлы:
+
+| Что | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Модель | `~/.cache/murlyka/models/gigaam-v4-rnnt-streaming-640ms-b383b237/` (`$XDG_CACHE_HOME/murlyka`) | `~/Library/Caches/murlyka/models/…` | `%LOCALAPPDATA%\murlyka\cache\models\…` |
+| Конфиг | `~/.config/murlyka/config.toml` (`$XDG_CONFIG_HOME/murlyka`) | `~/Library/Application Support/murlyka/config.toml` | `%APPDATA%\murlyka\config.toml` |
+
+После успешной загрузки один раз показывается экран знакомства с кнопкой
+«Попробовать». После нажатия «Попробовать» в `config.toml` сохраняется
+`intro_seen = true`, и дальше запуск сразу переходит к записи; если закрыть
+знакомство по Esc, оно появится при следующем запуске. Выбранный микрофон
+хранится там же в ключе `microphone`.
+
+Для зеркала или локального теста базовый URL модели можно переопределить
+переменной `MURLYKA_MODEL_BASE_URL` (например,
+`MURLYKA_MODEL_BASE_URL=http://127.0.0.1:8000 murlyka`). Когда модель уже
+скачана и проверена, сеть для неё не используется.
+
+## Сборка из исходников
+
+Нужен Rust **1.100.1** — версия закреплена в `rust-toolchain.toml`, `rustup`
+подхватит её сам. На Linux также нужны системные пакеты:
+
+```sh
+sudo apt-get install pkg-config libasound2-dev libfontconfig1-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev cmake build-essential
+```
+
+Сборка по умолчанию (`cargo build --release`) собирает окно и логику **без
+распознавания**: зависимость `sherpa-onnx` включается необязательной фичей
+`sherpa`. Для настоящей диктовки нужна фича `--features sherpa` и библиотека
+`libsherpa-onnx-c-api.so` из форка
+[`ai-babai/sherpa-onnx`](https://github.com/ai-babai/sherpa-onnx), собранная
+CMake на закреплённом коммите
+`ec02f3b084646ae816bf336cc45f5c224bf5ab17` (ветка
+`feature/gigaam-v4-streaming`):
+
+```sh
+git clone https://github.com/ai-babai/sherpa-onnx.git
+cd sherpa-onnx
+git checkout ec02f3b084646ae816bf336cc45f5c224bf5ab17
+cmake -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_SHARED_LIBS=ON \
+  -DSHERPA_ONNX_ENABLE_BINARY=OFF \
+  -DSHERPA_ONNX_ENABLE_C_API=ON \
+  -DSHERPA_ONNX_ENABLE_PYTHON=OFF \
+  -DSHERPA_ONNX_ENABLE_TESTS=OFF \
+  -DSHERPA_ONNX_ENABLE_CHECK=OFF \
+  -DSHERPA_ONNX_ENABLE_PORTAUDIO=OFF \
+  -DSHERPA_ONNX_ENABLE_JNI=OFF \
+  -DSHERPA_ONNX_ENABLE_GPU=OFF \
+  -DSHERPA_ONNX_ENABLE_TTS=ON \
+  -DSHERPA_ONNX_ENABLE_SPEAKER_DIARIZATION=ON \
+  -DCMAKE_BUILD_RPATH='$ORIGIN'
+cmake --build build --target sherpa-onnx-c-api -j"$(nproc)"
+cp build/_deps/onnxruntime-src/lib/libonnxruntime.so build/lib/
+```
+
+Последняя строка кладёт `libonnxruntime.so` рядом с `libsherpa-onnx-c-api.so`,
+чтобы `scripts/package-linux.sh` забрал обе библиотеки в архив.
+
+Затем в каталоге репозитория Мурлыки (рядом с `sherpa-onnx`):
+
+```sh
+SHERPA_ONNX_LIB_DIR="$PWD/../sherpa-onnx/build/lib" \
+  RUSTFLAGS='-C link-arg=-Wl,-rpath,$ORIGIN' \
+  cargo build --release --locked --features sherpa
+```
+
+Готовый бинарник — `target/release/murlyka`; с rpath `$ORIGIN` он находит
+библиотеки, если они скопированы рядом с ним. Для отладочной сборки или
+запуска прямо из `target/` нужен `LD_LIBRARY_PATH` на каталог с библиотеками:
+
+```sh
+# отладочная сборка с распознаванием и запуск:
+SHERPA_ONNX_LIB_DIR="$PWD/../sherpa-onnx/build/lib" \
+  cargo build --features sherpa
+LD_LIBRARY_PATH="$PWD/../sherpa-onnx/build/lib" ./target/debug/murlyka
+```
+
+Релизный архив собирается скриптом `scripts/package-linux.sh`: он кладёт
+`murlyka`, `libsherpa-onnx-c-api.so` и `libonnxruntime.so` в один каталог,
+проверяет запуск `--version` без `LD_LIBRARY_PATH` и создаёт
+`dist/murlyka-x86_64-unknown-linux-gnu.tar.gz` и `dist/SHA256SUMS`:
+
+```sh
+SHERPA_ONNX_LIB_DIR="$PWD/../sherpa-onnx/build/lib" scripts/package-linux.sh
+```
+
+Для сборки на Windows и macOS логика та же: соберите sherpa-onnx с C API под
+свою ОС, укажите `SHERPA_ONNX_LIB_DIR` и соберите `cargo build --release
+--features sherpa`. На Windows положите DLL рядом с `.exe`. На macOS
+разделяемые библиотеки рядом с бинарником сами не найдутся — соберите с
+`RUSTFLAGS='-C link-arg=-Wl,-rpath,@loader_path'` или запускайте с
+`DYLD_LIBRARY_PATH`.
+
+## Настройка хоткея в ОС
+
+Мурлыка не регистрирует глобальные горячие клавиши: хоткей назначается
+средствами операционной системы и запускает бинарник
+`~/.local/bin/murlyka` (или путь к собранному `murlyka`). Если средство
+настройки не раскрывает `~` или `$HOME`, укажите полный путь к бинарнику.
+
+**i3** (`~/.config/i3/config`, затем `i3-msg reload`):
+
+```
+bindsym $mod+d exec --no-startup-id ~/.local/bin/murlyka
+```
+
+**GNOME:** Settings → Keyboard → View and Customize Shortcuts → Custom
+Shortcuts → `+`; имя `Murlyka`, команда `~/.local/bin/murlyka`, выберите
+сочетание (например, `Super+D`).
+
+**KDE Plasma:** System Settings → Keyboard → Shortcuts → Custom → Add New →
+Command or Action; имя `Murlyka`, команда `~/.local/bin/murlyka`, назначьте
+сочетание.
+
+**Windows:** в PowerToys Keyboard Manager (Remap a shortcut) можно переназначить
+свободное сочетание; запуск самого `murlyka.exe` удобно повесить на ярлык с
+«Быстрым вызовом» (Properties → Shortcut → Shortcut key). Готового
+бинарника для Windows пока нет — соберите из исходников.
+
+**macOS:** приложение «Быстрые команды» (Shortcuts) → новая быстрая команда →
+«Выполнить скрипт оболочки» (Run Shell Script) с путём к `murlyka` (например,
+`~/.local/bin/murlyka`), затем в свойствах команды назначьте ей сочетание
+клавиш. При первом запуске выдайте разрешения **Микрофон**, **Универсальный
+доступ** (Accessibility) и **Мониторинг ввода** (Input Monitoring). Без
+доступа к микрофону покажется экран «Не слышу микрофон» с кнопкой
+«Повторить»; без Accessibility/Input Monitoring вставка не сработает и
+покажется экран «Не получилось вставить» с повтором.
+
+## Приватность
+
+- Аудио и распознанный текст **не записываются на диск и не попадают в
+  логи**; история нигде не хранится.
+- Единственный сетевой запрос — однократное скачивание модели с закреплённой
+  ревизии; после загрузки распознавание идёт офлайн на CPU.
+- Нет телеметрии, облака и внешних сервисов.
+- Текст для вставки на короткое время кладётся в буфер обмена и затем
+  возвращается (или очищается, если до этого текста не было); процесс ждёт
+  восстановления буфера до завершения.
+
+## Ограничения и разрешения
+
+- **Linux, окно:** интерфейс работает через X11/XWayland. Нативного
+  Wayland-оверлея нет; в Wayland-сессии окно открывается через XWayland,
+  возврат фокуса — по возможности, вставка идёт в текущее окно.
+- **Терминалы:** на Linux и Windows для известных терминалов (Herdr App,
+  kitty, xterm, Alacritty, WezTerm, foot, GNOME Terminal, Konsole, Windows
+  Terminal, mintty) вставляется `Ctrl+Shift+V` вместо `Ctrl+V`; на macOS —
+  `Cmd+V`. Некоторые терминалы отклоняют синтетический ввод.
+- **macOS:** нужны разрешения на микрофон, Accessibility и Input Monitoring.
+  Без микрофона появляется экран «Не слышу микрофон» с повтором; без
+  Accessibility/Input Monitoring — экран «Не получилось вставить» с повтором.
+- **Windows:** UIPI не даёт вставлять текст в окна, запущенные от
+  администратора: вставка в такое окно не сработает, ошибка уйдёт в stderr,
+  процесс завершится без падения.
+- **Буфер обмена на голом X11:** восстановленный текст сохраняется после
+  выхода Мурлыки только при наличии менеджера буфера обмена; без него
+  владелец буфера — процесс, и после его завершения буфер может опустеть.
+- **Шрифты системные:** приложение не несёт своих шрифтов и рисует
+  системными — внешний вид зависит от установленных шрифтов.
+- **Одна сессия:** повторный запуск во время активной диктовки ничего не
+  делает и завершается с кодом 0.
+- **Сеть:** первый запуск требует интернет для скачивания ~259 МБ модели;
+  Windows/macOS-бинарников пока нет.
+
+## Ручной чек-лист
+
+1. `murlyka --version` печатает `murlyka 0.1.0` и не требует `LD_LIBRARY_PATH`.
+2. Первый запуск без модели показывает загрузку в МБ и процентах, затем
+   «Знакомство» и кнопку «Попробовать».
+3. Хоткей открывает окно 408×468; статус меняется с «просыпаюсь» на
+   «слушаю», волна и таймер идут.
+4. Скажите фразу: черновик обновляется; Backspace стирает последнее слово;
+   `.,!?;:` дописывают знак; в русской раскладке тоже.
+5. Enter/Space: окно скрывается, текст появляется в прежнем окне, буфер
+   обмена восстановлен.
+6. Esc: окно закрывается без вставки, фокус возвращается в прежнее окно.
+7. Диктовка в терминал (Herdr App, kitty и т. п.) вставляет через
+   `Ctrl+Shift+V`.
+8. Чип микрофона показывает устройства ОС, выбор сохраняется в
+   `config.toml`; «Не вижу микрофон» открывает экран «Не слышу микрофон», а
+   «Повторить» возвращает к записи.
+9. После сессии в `~/.cache/murlyka` и логах нет аудио и текста; при
+   готовой модели нет сетевых запросов.
+10. Повторный запуск во время активной сессии молча завершается с кодом 0.
+11. `docs/mockup.html` открывается в браузере и переключает темы и состояния.
+
+## Лицензия
+
+Мурлыка распространяется по лицензии **MIT + No Capture License 1.1
+(MITNC-1.1)** — см. [`LICENSE`](LICENSE). Это **source-available**, а не
+OSI-совместимая открытая лицензия: условия использования и исключения
+описаны в тексте лицензии. Сторонние компоненты и модель сохраняют свои
+лицензии (в основном MIT и Apache-2.0); их перечень — в
+[`THIRD_PARTY.md`](THIRD_PARTY.md), тексты — в [`LICENSES/`](LICENSES/).
+
+## Благодарности
+
+- **Сберу и команде GigaAM** — за открытую модель GigaAM-v4 (MIT), на которой
+  строится всё распознавание: [salute-developers/GigaAM](https://github.com/salute-developers/GigaAM),
+  ONNX-конвертация [ai-babai/gigaam-onnx](https://github.com/ai-babai/gigaam-onnx).
+- **sherpa-onnx**: форк [ai-babai/sherpa-onnx](https://github.com/ai-babai/sherpa-onnx)
+  (Apache-2.0, коммит `ec02f3b084646ae816bf336cc45f5c224bf5ab17`) и
+  апстрим [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx),
+  а также ONNX Runtime (MIT).
+- **GPUI / Zed Industries** (Apache-2.0) — UI-фреймворк.
+- Всем Rust-крейтам из `Cargo.lock`, сохраняющим свои лицензии.
