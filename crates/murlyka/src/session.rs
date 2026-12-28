@@ -131,6 +131,12 @@ impl Session {
         self.editor.draft()
     }
 
+    /// Whether the visible draft has no non-whitespace characters.
+    #[must_use]
+    pub fn draft_is_empty(&self) -> bool {
+        self.editor.is_empty()
+    }
+
     /// Whether the empty-draft hint is currently shown.
     #[must_use]
     pub fn empty_hint(&self) -> bool {
@@ -410,7 +416,7 @@ impl Session {
         if !matches!(self.state, AppState::Record(_)) {
             return Vec::new();
         }
-        if self.editor.draft().is_empty() {
+        if self.editor.is_empty() {
             self.apply_event(Event::FinishRequested { draft_empty: true });
             self.empty_hint = true;
             return Vec::new();

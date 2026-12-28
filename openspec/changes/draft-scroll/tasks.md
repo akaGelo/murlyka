@@ -2,15 +2,15 @@
 
 ## 1. Pure scroll helpers
 
-- [ ] 1.1 Add pure helpers for the follow easing step, the at-end check with
+- [x] 1.1 Add pure helpers for the follow easing step, the at-end check with
   1 px tolerance, and scrollbar thumb geometry (hidden without overflow,
   clamped minimum height); verify with unit tests covering convergence and
   snapping, the tolerance boundary, and the clamped thumb.
-- [ ] 1.2 Verify `cargo test -p murlyka` passes on the helper tests.
+- [x] 1.2 Verify `cargo test -p murlyka` passes on the helper tests.
 
 ## 2. Window integration
 
-- [ ] 2.1 Give `SessionView` a `ScrollHandle` and sticky follow state, track it
+- [x] 2.1 Give `SessionView` a `ScrollHandle` and sticky follow state, track it
   on the `#draft-text` div and drive eased follow-to-end from the ticker,
   including notify while `finalizing`; verify by unit tests of the state
   transitions and `cargo check --all-targets`.
@@ -24,7 +24,7 @@
 
 ## 3. Integration checks
 
-- [ ] 3.1 Run `cargo fmt --all -- --check`, `cargo check --all-targets`,
+- [x] 3.1 Run `cargo fmt --all -- --check`, `cargo check --all-targets`,
   `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace`, and
   `openspec validate --strict --all`; all must pass.
 - [ ] 3.2 Live check on Ubuntu with dictation into a long draft: newest words
