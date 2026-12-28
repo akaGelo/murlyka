@@ -58,13 +58,22 @@ pub fn save_atomic(config_dir: &Path, config: &Config) -> anyhow::Result<()> {
 /// # Errors
 ///
 /// Returns an error when the config cannot be loaded or saved.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired to the welcome screen in record-window")
-)]
 pub fn mark_intro_seen(config_dir: &Path) -> anyhow::Result<()> {
     let mut config = load(config_dir)?;
     config.intro_seen = true;
+    save_atomic(config_dir, &config)
+}
+
+/// Persists the chosen microphone identifier, keeping the rest of the config.
+///
+/// `None` clears the stored choice so the system default is used.
+///
+/// # Errors
+///
+/// Returns an error when the config cannot be loaded or saved.
+pub fn set_microphone(config_dir: &Path, microphone: Option<&str>) -> anyhow::Result<()> {
+    let mut config = load(config_dir)?;
+    config.microphone = microphone.map(str::to_owned);
     save_atomic(config_dir, &config)
 }
 
@@ -158,6 +167,52 @@ mod tests {
         let malformed = "intro_seen = [\n";
         fs::write(&path, malformed).expect("write malformed config");
         assert!(mark_intro_seen(dir.path()).is_err());
+        assert_eq!(fs::read_to_string(&path).expect("read config"), malformed);
+    }
+
+    #[test]
+    fn set_microphone_persists_choice_and_preserves_intro_seen() {
+        let dir = TempDir::new("config-mic");
+        mark_intro_seen(dir.path()).expect("mark intro seen");
+        set_microphone(dir.path(), Some("alsa:hw:1,0")).expect("set microphone");
+        assert_eq!(
+            load(dir.path()).expect("load config"),
+            Config {
+                intro_seen: true,
+                microphone: Some("alsa:hw:1,0".to_owned()),
+            }
+        );
+        assert!(!dir.path().join(TEMP_FILE_NAME).exists());
+    }
+
+    #[test]
+    fn set_microphone_none_clears_choice_and_preserves_intro_seen() {
+        let dir = TempDir::new("config-mic-clear");
+        save_atomic(
+            dir.path(),
+            &Config {
+                intro_seen: true,
+                microphone: Some("alsa:hw:0,0".to_owned()),
+            },
+        )
+        .expect("save initial config");
+        set_microphone(dir.path(), None).expect("clear microphone");
+        assert_eq!(
+            load(dir.path()).expect("load config"),
+            Config {
+                intro_seen: true,
+                microphone: None,
+            }
+        );
+    }
+
+    #[test]
+    fn set_microphone_refuses_malformed_config() {
+        let dir = TempDir::new("config-mic-malformed");
+        let path = dir.path().join(CONFIG_FILE_NAME);
+        let malformed = "intro_seen = [\n";
+        fs::write(&path, malformed).expect("write malformed config");
+        assert!(set_microphone(dir.path(), Some("mic")).is_err());
         assert_eq!(fs::read_to_string(&path).expect("read config"), malformed);
     }
 }

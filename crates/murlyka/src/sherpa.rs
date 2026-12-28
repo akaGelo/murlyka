@@ -136,6 +136,10 @@ impl StreamingRecognizer {
 
     /// Latest cumulative text produced so far.
     #[must_use]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "asserted by the ignored smoke test")
+    )]
     pub fn current_text(&self) -> &str {
         &self.last_text
     }

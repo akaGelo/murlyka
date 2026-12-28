@@ -13,8 +13,14 @@ sherpa = ["dep:sherpa-onnx"]
 [dependencies]
 anyhow.workspace = true
 cpal.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
 murlyka-core.workspace = true
 sha2.workspace = true
 sherpa-onnx = { workspace = true, optional = true }
 thiserror.workspace = true
 ureq.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle.workspace = true
+x11rb.workspace = true
