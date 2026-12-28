@@ -37,5 +37,7 @@ _None._
   follow state, renders the draft with `track_scroll`, adds the scrollbar
   overlay and ticker-driven easing; a small pure scroll helper with unit
   tests.
-- No changes to `DraftEditor`, session state machine, ASR, insertion or config.
+- `crates/murlyka-core/src/draft.rs` and `crates/murlyka/src/session.rs`: cheap
+  `is_empty()` checks so the 33 ms ticker skips rendering the draft text.
+- No changes to session state machine, ASR, insertion or config.
 - Updates the `window` spec.
