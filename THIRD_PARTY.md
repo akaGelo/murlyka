@@ -66,6 +66,7 @@ used by the application:
 | ureq | 3.6.1 | MIT OR Apache-2.0 |
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 |
 | x11rb | 0.13.2 | MIT OR Apache-2.0 |
+| zbus | 5.19.1 | MIT |
 
 ## License texts
 

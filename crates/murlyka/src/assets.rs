@@ -19,6 +19,10 @@ const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/chevron.svg"),
     ),
     (
+        "assets/keyboard.svg",
+        include_bytes!("../assets/keyboard.svg"),
+    ),
+    (
         "assets/mic-off.svg",
         include_bytes!("../assets/mic-off.svg"),
     ),

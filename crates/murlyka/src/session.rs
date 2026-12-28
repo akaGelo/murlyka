@@ -8,6 +8,7 @@
 use murlyka_core::draft::DraftEditor;
 use murlyka_core::insert::InsertError;
 use murlyka_core::lifecycle::{AppState, Event, Outcome, RecordPhase, reduce};
+use murlyka_core::state::PasteShortcut;
 
 /// Abstract key press understood by the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +17,7 @@ pub enum Key {
     Enter,
     /// Finish dictation, same as Enter.
     Space,
-    /// Close the microphone popover or cancel the session.
+    /// Close the open popover or cancel the session.
     Escape,
     /// Delete the last word of the draft.
     Backspace,
@@ -70,10 +71,21 @@ pub enum Effect {
     FinishRecognition,
     /// Persist the chosen microphone identifier.
     PersistMicrophone(String),
+    /// Persist the chosen Wayland paste shortcut.
+    PersistPasteShortcut(PasteShortcut),
     /// Restart capture with the stored microphone, keeping the running engine.
     RestartCapture,
     /// Remove the window and quit the process.
     Exit,
+}
+
+/// Popover shown over the record window; at most one is open at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Popover {
+    /// Microphone device list.
+    Microphone,
+    /// Wayland paste shortcut choice.
+    PasteShortcut,
 }
 
 /// Pure state of one session: lifecycle state, draft, window flags and result.
@@ -82,7 +94,7 @@ pub struct Session {
     state: AppState,
     editor: DraftEditor,
     empty_hint: bool,
-    mic_popover_open: bool,
+    popover: Option<Popover>,
     final_text: Option<String>,
     insert_error: Option<InsertError>,
 }
@@ -100,7 +112,7 @@ impl Session {
             state,
             editor: DraftEditor::new(),
             empty_hint: false,
-            mic_popover_open: false,
+            popover: None,
             final_text: None,
             insert_error: None,
         };
@@ -128,7 +140,13 @@ impl Session {
     /// Whether the microphone popover is open.
     #[must_use]
     pub fn mic_popover_open(&self) -> bool {
-        self.mic_popover_open
+        self.popover == Some(Popover::Microphone)
+    }
+
+    /// Whether the Wayland paste-shortcut popover is open.
+    #[must_use]
+    pub fn paste_popover_open(&self) -> bool {
+        self.popover == Some(Popover::PasteShortcut)
     }
 
     /// Final text once the recognizer produced it.
@@ -253,14 +271,14 @@ impl Session {
     pub fn choose_microphone(&mut self, device_id: &str) -> Vec<Effect> {
         match self.state {
             AppState::Record(_) => {
-                self.mic_popover_open = false;
+                self.popover = None;
                 vec![
                     Effect::PersistMicrophone(device_id.to_owned()),
                     Effect::RestartCapture,
                 ]
             }
             AppState::NoMic => {
-                self.mic_popover_open = false;
+                self.popover = None;
                 if self.apply_event(Event::MicRetry) {
                     vec![
                         Effect::PersistMicrophone(device_id.to_owned()),
@@ -276,7 +294,7 @@ impl Session {
 
     /// «Не вижу микрофон»: close the popover and enter `no-mic` when recording.
     pub fn no_microphone(&mut self) -> Vec<Effect> {
-        self.mic_popover_open = false;
+        self.popover = None;
         if matches!(self.state, AppState::Record(_)) {
             self.apply_event(Event::NoMic);
         }
@@ -286,22 +304,57 @@ impl Session {
     /// Opens the microphone popover in states that show the microphone chip.
     pub fn open_microphone_popover(&mut self) {
         if matches!(self.state, AppState::Record(_) | AppState::NoMic) {
-            self.mic_popover_open = true;
+            self.popover = Some(Popover::Microphone);
         }
     }
 
     /// Closes the microphone popover.
     pub fn close_microphone_popover(&mut self) {
-        self.mic_popover_open = false;
+        if self.popover == Some(Popover::Microphone) {
+            self.popover = None;
+        }
     }
 
     /// Toggles the microphone popover in states that show the microphone chip.
     pub fn toggle_microphone_popover(&mut self) {
-        if self.mic_popover_open {
-            self.mic_popover_open = false;
+        if self.mic_popover_open() {
+            self.popover = None;
         } else {
             self.open_microphone_popover();
         }
+    }
+
+    /// Opens the Wayland paste-shortcut popover in states that show the chip.
+    pub fn open_paste_popover(&mut self) {
+        if matches!(self.state, AppState::Record(_) | AppState::NoMic) {
+            self.popover = Some(Popover::PasteShortcut);
+        }
+    }
+
+    /// Closes the Wayland paste-shortcut popover.
+    pub fn close_paste_popover(&mut self) {
+        if self.popover == Some(Popover::PasteShortcut) {
+            self.popover = None;
+        }
+    }
+
+    /// Toggles the Wayland paste-shortcut popover.
+    pub fn toggle_paste_popover(&mut self) {
+        if self.paste_popover_open() {
+            self.popover = None;
+        } else {
+            self.open_paste_popover();
+        }
+    }
+
+    /// Choosing a Wayland paste shortcut in the popover: persist it and close
+    /// the popover.
+    pub fn choose_paste_shortcut(&mut self, shortcut: PasteShortcut) -> Vec<Effect> {
+        if !matches!(self.state, AppState::Record(_) | AppState::NoMic) {
+            return Vec::new();
+        }
+        self.popover = None;
+        vec![Effect::PersistPasteShortcut(shortcut)]
     }
 
     /// Applies the final text and moves `finalizing` to the hidden `inserting`.
@@ -340,8 +393,8 @@ impl Session {
     }
 
     fn press_escape(&mut self) -> Vec<Effect> {
-        if self.mic_popover_open {
-            self.mic_popover_open = false;
+        if self.popover.is_some() {
+            self.popover = None;
             return Vec::new();
         }
         if self.apply_event(Event::Cancel)
@@ -403,7 +456,7 @@ impl Session {
             // edits cannot be reconciled against the new raw partial text.
             self.editor.reset();
         }
-        self.mic_popover_open = false;
+        self.popover = None;
         if !matches!(after, AppState::Record(_)) {
             self.empty_hint = false;
         }
@@ -792,6 +845,105 @@ mod tests {
         assert!(session.mic_popover_open(), "draft edits keep the popover");
         assert_eq!(session.press(Key::Enter), vec![Effect::FinishRecognition]);
         assert!(!session.mic_popover_open(), "entering finalizing closes it");
+    }
+
+    #[test]
+    fn paste_popover_opens_and_toggles_only_while_recording_or_nomic() {
+        let mut session = session_at(AppState::Welcome);
+        session.open_paste_popover();
+        assert!(!session.paste_popover_open());
+
+        let mut session = listening();
+        session.toggle_paste_popover();
+        assert!(session.paste_popover_open());
+        session.toggle_paste_popover();
+        assert!(!session.paste_popover_open());
+
+        let mut session = session_at(AppState::NoMic);
+        session.open_paste_popover();
+        assert!(session.paste_popover_open());
+        session.event(SessionEvent::DownloadProgress {
+            downloaded_bytes: 0,
+            total_bytes: 1,
+        });
+        assert!(session.paste_popover_open(), "unrelated events keep it");
+    }
+
+    #[test]
+    fn only_one_popover_is_open_at_a_time() {
+        let mut session = listening();
+        session.open_microphone_popover();
+        session.open_paste_popover();
+        assert!(session.paste_popover_open());
+        assert!(!session.mic_popover_open());
+
+        session.open_microphone_popover();
+        assert!(session.mic_popover_open());
+        assert!(!session.paste_popover_open());
+
+        session.toggle_paste_popover();
+        assert!(session.paste_popover_open());
+        assert!(!session.mic_popover_open());
+
+        session.close_microphone_popover();
+        assert!(
+            session.paste_popover_open(),
+            "closing the other popover is a no-op"
+        );
+        session.close_paste_popover();
+        assert!(!session.paste_popover_open());
+    }
+
+    #[test]
+    fn escape_closes_paste_popover_first_then_cancels() {
+        for state in [AppState::Record(RecordPhase::Listening), AppState::NoMic] {
+            let mut session = session_at(state);
+            session.open_paste_popover();
+            assert!(session.paste_popover_open());
+            assert!(session.press(Key::Escape).is_empty());
+            assert!(!session.paste_popover_open());
+            assert_eq!(session.state(), state);
+
+            assert_eq!(session.press(Key::Escape), vec![Effect::Exit]);
+            assert_eq!(session.state(), AppState::Closed(Outcome::Cancelled));
+        }
+    }
+
+    #[test]
+    fn paste_shortcut_choice_persists_and_closes_popover() {
+        let mut session = listening();
+        session.open_paste_popover();
+        assert_eq!(
+            session.choose_paste_shortcut(PasteShortcut::CtrlShiftV),
+            vec![Effect::PersistPasteShortcut(PasteShortcut::CtrlShiftV)]
+        );
+        assert!(!session.paste_popover_open());
+        assert_eq!(session.state(), AppState::Record(RecordPhase::Listening));
+
+        let mut session = session_at(AppState::NoMic);
+        session.open_paste_popover();
+        assert_eq!(
+            session.choose_paste_shortcut(PasteShortcut::CtrlV),
+            vec![Effect::PersistPasteShortcut(PasteShortcut::CtrlV)]
+        );
+        assert!(!session.paste_popover_open());
+        assert_eq!(session.state(), AppState::NoMic);
+
+        let mut session = session_at(AppState::Welcome);
+        assert!(
+            session
+                .choose_paste_shortcut(PasteShortcut::CtrlV)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn entering_finalizing_closes_paste_popover() {
+        let mut session = listening();
+        session.event(SessionEvent::Partial("слово".to_owned()));
+        session.open_paste_popover();
+        assert_eq!(session.press(Key::Enter), vec![Effect::FinishRecognition]);
+        assert!(!session.paste_popover_open());
     }
 
     #[test]

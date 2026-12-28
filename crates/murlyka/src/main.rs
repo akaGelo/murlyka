@@ -12,6 +12,7 @@ mod sherpa;
 #[cfg(test)]
 mod test_support;
 mod theme;
+mod wayland;
 mod window;
 
 use std::path::Path;

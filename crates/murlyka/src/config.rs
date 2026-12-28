@@ -1,11 +1,11 @@
 //! Loading and atomic saving of `<config_dir>/config.toml`.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
 use anyhow::Context;
-use murlyka_core::state::Config;
+use murlyka_core::state::{Config, PasteShortcut};
 
 const CONFIG_FILE_NAME: &str = "config.toml";
 const TEMP_FILE_NAME: &str = "config.toml.tmp";
@@ -77,8 +77,42 @@ pub fn set_microphone(config_dir: &Path, microphone: Option<&str>) -> anyhow::Re
     save_atomic(config_dir, &config)
 }
 
+/// Persists the Wayland paste shortcut, keeping the rest of the config.
+///
+/// # Errors
+///
+/// Returns an error when the config cannot be loaded or saved.
+pub fn set_paste_shortcut(config_dir: &Path, shortcut: PasteShortcut) -> anyhow::Result<()> {
+    let mut config = load(config_dir)?;
+    config.paste_shortcut = shortcut;
+    save_atomic(config_dir, &config)
+}
+
+/// Persists the Wayland portal restore token, keeping the rest of the config.
+///
+/// `None` clears the stored token. The token is never logged.
+///
+/// # Errors
+///
+/// Returns an error when the config cannot be loaded or saved.
+#[cfg(any(target_os = "linux", test))]
+pub fn set_wayland_restore_token(config_dir: &Path, token: Option<&str>) -> anyhow::Result<()> {
+    let mut config = load(config_dir)?;
+    config.wayland_restore_token = token.map(str::to_owned);
+    save_atomic(config_dir, &config)
+}
+
 fn write_temp_file(path: &Path, text: &str) -> anyhow::Result<()> {
-    let mut file = File::create(path)
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // The config may hold the portal restore token; keep it private.
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
         .with_context(|| format!("creating temporary config {}", path.display()))?;
     file.write_all(text.as_bytes())
         .with_context(|| format!("writing temporary config {}", path.display()))?;
@@ -107,6 +141,8 @@ mod tests {
         let config = Config {
             intro_seen: true,
             microphone: Some("alsa:hw:1,0".to_owned()),
+            paste_shortcut: PasteShortcut::CtrlShiftV,
+            wayland_restore_token: Some("restore-token".to_owned()),
         };
         save_atomic(&config_dir, &config).expect("save config");
         assert!(!config_dir.join(TEMP_FILE_NAME).exists());
@@ -122,7 +158,7 @@ mod tests {
             dir.path(),
             &Config {
                 intro_seen: true,
-                microphone: None,
+                ..Config::default()
             },
         )
         .expect("first save");
@@ -130,7 +166,7 @@ mod tests {
             dir.path(),
             &Config {
                 intro_seen: false,
-                microphone: None,
+                ..Config::default()
             },
         )
         .expect("second save");
@@ -180,6 +216,7 @@ mod tests {
             Config {
                 intro_seen: true,
                 microphone: Some("alsa:hw:1,0".to_owned()),
+                ..Config::default()
             }
         );
         assert!(!dir.path().join(TEMP_FILE_NAME).exists());
@@ -193,6 +230,7 @@ mod tests {
             &Config {
                 intro_seen: true,
                 microphone: Some("alsa:hw:0,0".to_owned()),
+                ..Config::default()
             },
         )
         .expect("save initial config");
@@ -202,6 +240,7 @@ mod tests {
             Config {
                 intro_seen: true,
                 microphone: None,
+                ..Config::default()
             }
         );
     }
@@ -213,6 +252,71 @@ mod tests {
         let malformed = "intro_seen = [\n";
         fs::write(&path, malformed).expect("write malformed config");
         assert!(set_microphone(dir.path(), Some("mic")).is_err());
+        assert_eq!(fs::read_to_string(&path).expect("read config"), malformed);
+    }
+
+    #[test]
+    fn set_paste_shortcut_persists_choice_and_preserves_other_keys() {
+        let initial = Config {
+            intro_seen: true,
+            microphone: Some("alsa:hw:1,0".to_owned()),
+            paste_shortcut: PasteShortcut::CtrlV,
+            wayland_restore_token: Some("restore-token".to_owned()),
+        };
+        let dir = TempDir::new("config-shortcut");
+        save_atomic(dir.path(), &initial).expect("save initial config");
+        set_paste_shortcut(dir.path(), PasteShortcut::CtrlShiftV).expect("set paste shortcut");
+        assert_eq!(
+            load(dir.path()).expect("load config"),
+            Config {
+                paste_shortcut: PasteShortcut::CtrlShiftV,
+                ..initial
+            }
+        );
+        assert!(!dir.path().join(TEMP_FILE_NAME).exists());
+    }
+
+    #[test]
+    fn set_paste_shortcut_refuses_malformed_config() {
+        let dir = TempDir::new("config-shortcut-malformed");
+        let path = dir.path().join(CONFIG_FILE_NAME);
+        let malformed = "intro_seen = [\n";
+        fs::write(&path, malformed).expect("write malformed config");
+        assert!(set_paste_shortcut(dir.path(), PasteShortcut::CtrlShiftV).is_err());
+        assert_eq!(fs::read_to_string(&path).expect("read config"), malformed);
+    }
+
+    #[test]
+    fn set_wayland_restore_token_persists_and_preserves_other_keys() {
+        let initial = Config {
+            intro_seen: true,
+            microphone: Some("alsa:hw:1,0".to_owned()),
+            paste_shortcut: PasteShortcut::CtrlShiftV,
+            wayland_restore_token: None,
+        };
+        let dir = TempDir::new("config-token");
+        save_atomic(dir.path(), &initial).expect("save initial config");
+        set_wayland_restore_token(dir.path(), Some("new-token")).expect("set restore token");
+        assert_eq!(
+            load(dir.path()).expect("load config"),
+            Config {
+                wayland_restore_token: Some("new-token".to_owned()),
+                ..initial.clone()
+            }
+        );
+        assert!(!dir.path().join(TEMP_FILE_NAME).exists());
+
+        set_wayland_restore_token(dir.path(), None).expect("clear restore token");
+        assert_eq!(load(dir.path()).expect("load config"), initial);
+    }
+
+    #[test]
+    fn set_wayland_restore_token_refuses_malformed_config() {
+        let dir = TempDir::new("config-token-malformed");
+        let path = dir.path().join(CONFIG_FILE_NAME);
+        let malformed = "intro_seen = [\n";
+        fs::write(&path, malformed).expect("write malformed config");
+        assert!(set_wayland_restore_token(dir.path(), Some("new-token")).is_err());
         assert_eq!(fs::read_to_string(&path).expect("read config"), malformed);
     }
 }

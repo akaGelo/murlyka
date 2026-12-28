@@ -1,7 +1,8 @@
 [advisories]
 ignore = [
-    # zbus 5.19.1 arrives through gpui_platform_linux (accesskit_unix / ashpd / atspi);
-    # there is no fixed 5.x release yet and gpui 0.3.0 is the latest version.
+    # zbus 5.19.1 is a direct dependency (Wayland portal) and also arrives
+    # through gpui_platform_linux (accesskit_unix / ashpd / atspi); there is no
+    # fixed 5.x release yet and gpui 0.3.0 is the latest version.
     "RUSTSEC-2026-0724",
 ]
 

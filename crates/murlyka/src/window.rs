@@ -17,17 +17,18 @@ use gpui::{
 use murlyka_core::insert::InsertError;
 use murlyka_core::lifecycle::{AppState, RecordPhase};
 use murlyka_core::model;
-use murlyka_core::state::Config;
+use murlyka_core::state::{Config, PasteShortcut};
 
 use crate::assets::Assets;
 use crate::audio::{self, Capture, InputDevice};
 use crate::config;
 use crate::engine::{self, EngineCommand, EngineEvent};
 use crate::focus::{self, FocusReturn};
-use crate::insert::PreparedInsertion;
+use crate::insert::{InsertionContext, PreparedInsertion};
 use crate::model_store;
 use crate::session::{Effect, Key, Session, SessionEvent, download_megabytes, download_percent};
 use crate::theme::{Fonts, Theme};
+use crate::wayland;
 
 /// Logical width of the record window.
 const WINDOW_WIDTH: f32 = 408.0;
@@ -155,6 +156,9 @@ struct SessionView {
     base_url: String,
     intro_seen: bool,
     microphone: Option<String>,
+    paste_shortcut: PasteShortcut,
+    wayland: bool,
+    wayland_restore_token: Option<String>,
     devices: Vec<InputDevice>,
     download_rx: Option<mpsc::Receiver<DownloadEvent>>,
     runtime: Option<Runtime>,
@@ -163,6 +167,7 @@ struct SessionView {
     hint_deadline: Option<Instant>,
     initial_focus_done: bool,
     window_removed: bool,
+    inserting_in_flight: bool,
 }
 
 impl SessionView {
@@ -198,6 +203,9 @@ impl SessionView {
             base_url,
             intro_seen: config.intro_seen,
             microphone: config.microphone,
+            paste_shortcut: config.paste_shortcut,
+            wayland: cfg!(target_os = "linux") && wayland::is_wayland_session(),
+            wayland_restore_token: config.wayland_restore_token,
             devices,
             download_rx: None,
             runtime: None,
@@ -206,6 +214,7 @@ impl SessionView {
             hint_deadline: None,
             initial_focus_done: false,
             window_removed: false,
+            inserting_in_flight: false,
         }
     }
 
@@ -441,22 +450,55 @@ impl SessionView {
         exited
     }
 
-    /// Prepares insertion with the session's final text.
+    /// Prepares insertion with the session's final text on a background task.
     ///
-    /// A preparation failure keeps the window visible with the failure screen;
-    /// success hides the window, restores focus and runs the timed paste task.
+    /// The window stays on the finalizing screen while the clipboard state and
+    /// injector are prepared. A preparation failure keeps the window visible
+    /// with the failure screen; success hides the window, restores focus and
+    /// runs the timed paste task.
     fn attempt_insertion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.session.state() != AppState::Inserting {
+        if self.session.state() != AppState::Inserting || self.inserting_in_flight {
             return;
         }
-        let Some(text) = self.session.final_text() else {
+        let Some(text) = self.session.final_text().map(str::to_owned) else {
             debug_assert!(false, "inserting state without final text");
             eprintln!("murlyka: inserting text: missing final text");
             self.session.insertion_failed(InsertError::PasteFailed);
             cx.notify();
             return;
         };
-        match PreparedInsertion::prepare(text, self.terminal_target) {
+        self.inserting_in_flight = true;
+        let context = InsertionContext {
+            terminal: self.terminal_target,
+            wayland: self.wayland,
+            paste_shortcut: self.paste_shortcut,
+            restore_token: self.wayland_restore_token.clone(),
+            config_dir: self.config_dir.clone(),
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let prepared = cx
+                .background_executor()
+                .spawn(async move { PreparedInsertion::prepare(&text, &context) })
+                .await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.complete_preparation(prepared, window, cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn complete_preparation(
+        &mut self,
+        prepared: Result<PreparedInsertion, InsertError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.inserting_in_flight = false;
+        if self.window_removed || self.session.state() != AppState::Inserting {
+            return;
+        }
+        match prepared {
             Ok(prepared) => {
                 // The window is removed now, so the last-window quit policy
                 // must not stop the event loop before the clipboard is restored.
@@ -465,10 +507,21 @@ impl SessionView {
                 self.close_window(window);
             }
             Err(error) => {
+                self.refresh_restore_token();
                 eprintln!("murlyka: inserting text: {error}");
                 self.session.insertion_failed(error);
                 cx.notify();
             }
+        }
+    }
+
+    /// Reloads the portal restore token persisted by a failed preparation so a
+    /// retry can reuse it without asking for permission again.
+    fn refresh_restore_token(&mut self) {
+        if self.wayland
+            && let Ok(config) = config::load(&self.config_dir)
+        {
+            self.wayland_restore_token = config.wayland_restore_token;
         }
     }
 
@@ -537,6 +590,12 @@ impl SessionView {
                         eprintln!("murlyka: saving config: {error:#}");
                     }
                     self.microphone = Some(device_id);
+                }
+                Effect::PersistPasteShortcut(shortcut) => {
+                    if let Err(error) = config::set_paste_shortcut(&self.config_dir, shortcut) {
+                        eprintln!("murlyka: saving config: {error:#}");
+                    }
+                    self.paste_shortcut = shortcut;
                 }
                 Effect::RestartCapture => self.restart_capture(window, cx),
                 Effect::Exit => {
@@ -769,6 +828,34 @@ impl SessionView {
         self.finish_click(window, cx);
     }
 
+    fn click_paste_chip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_session(window, cx, |session| {
+            session.toggle_paste_popover();
+            Vec::new()
+        });
+        self.finish_click(window, cx);
+    }
+
+    fn click_close_paste_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_session(window, cx, |session| {
+            session.close_paste_popover();
+            Vec::new()
+        });
+        self.finish_click(window, cx);
+    }
+
+    fn click_paste_shortcut(
+        &mut self,
+        shortcut: PasteShortcut,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_session(window, cx, |session| {
+            session.choose_paste_shortcut(shortcut)
+        });
+        self.finish_click(window, cx);
+    }
+
     fn finish_click(&self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.window_removed {
             self.refocus(window, cx);
@@ -779,10 +866,13 @@ impl SessionView {
         let header = self.render_header(theme);
         let body = self.render_body(theme, cx);
         let footer = self.render_footer(theme, cx);
-        let popover = self
-            .session
-            .mic_popover_open()
-            .then(|| self.render_popover(theme, cx));
+        let popover = if self.session.mic_popover_open() {
+            Some(self.render_popover(theme, cx))
+        } else if self.session.paste_popover_open() {
+            Some(self.render_paste_popover(theme, cx))
+        } else {
+            None
+        };
 
         let mut root = div()
             .id("root")
@@ -816,7 +906,7 @@ impl SessionView {
     }
 
     fn render_header(&self, theme: &Theme) -> Div {
-        let status = status_for(self.session.state(), self.shows_insert_failure());
+        let status = status_for(self.display_state(), self.shows_insert_failure());
         div()
             .flex_none()
             .flex()
@@ -841,7 +931,7 @@ impl SessionView {
     }
 
     fn render_body(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let state = self.session.state();
+        let state = self.display_state();
         let screen = match state {
             AppState::Download {
                 downloaded_bytes,
@@ -1035,6 +1125,15 @@ impl SessionView {
         matches!(self.session.state(), AppState::Inserting) && self.session.insert_error().is_some()
     }
 
+    /// State used for rendering: the window stays on the finalizing screen
+    /// while insertion is prepared asynchronously.
+    fn display_state(&self) -> AppState {
+        match self.session.state() {
+            AppState::Inserting if !self.shows_insert_failure() => AppState::Finalizing,
+            state => state,
+        }
+    }
+
     fn render_record_screen(&self, state: AppState, theme: &Theme) -> Div {
         let draft = self.session.draft();
         let has_draft = !draft.is_empty();
@@ -1188,7 +1287,17 @@ impl SessionView {
         if insert_failed {
             footer = footer.child(div());
         } else {
-            footer = footer.child(self.render_mic_chip(theme, cx));
+            let mut left = div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(self.render_mic_chip(theme, cx));
+            if paste_chip_visible(self.wayland, insert_failed) {
+                left = left.child(self.render_paste_chip(theme, cx));
+            }
+            footer = footer.child(left);
         }
         let hints = if matches!(state, AppState::NoMic) || insert_failed {
             div()
@@ -1220,6 +1329,7 @@ impl SessionView {
             .cursor_pointer()
             .min_w(px(0.))
             .max_w(px(188.))
+            .flex_shrink_1()
             .flex()
             .items_center()
             .gap(px(6.))
@@ -1239,6 +1349,26 @@ impl SessionView {
             .child(icon("assets/chevron.svg", 12.0, theme.muted.opacity(0.65)))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.click_microphone_chip(window, cx);
+            }))
+    }
+
+    fn render_paste_chip(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("paste-chip")
+            .cursor_pointer()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(8.))
+            .py(px(6.))
+            .rounded(px(9.))
+            .text_size(px(12.))
+            .text_color(theme.muted)
+            .child(icon("assets/keyboard.svg", 15.0, theme.muted))
+            .child(self.paste_shortcut.label())
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.click_paste_chip(window, cx);
             }))
     }
 
@@ -1377,16 +1507,115 @@ impl SessionView {
                     })),
             )
     }
+
+    fn render_paste_popover(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let mut list = div().id("paste-list").flex().flex_col().gap(px(3.));
+        for (index, (shortcut, caption)) in [
+            (PasteShortcut::CtrlV, "окна"),
+            (PasteShortcut::CtrlShiftV, "терминалы"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let is_selected = self.paste_shortcut == shortcut;
+            let row = div()
+                .id(("paste-option", index))
+                .cursor_pointer()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(9.))
+                .py(px(8.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(if is_selected {
+                    theme.border_soft
+                } else {
+                    gpui::transparent_black()
+                })
+                .when(is_selected, |row| row.bg(theme.hover))
+                .child(
+                    div()
+                        .size(px(14.))
+                        .rounded(px(99.))
+                        .border_1()
+                        .border_color(if is_selected {
+                            theme.accent_strong
+                        } else {
+                            theme.border
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(is_selected, |radio| {
+                            radio.child(div().size(px(7.)).rounded(px(99.)).bg(theme.accent_strong))
+                        }),
+                )
+                .child(
+                    div()
+                        .min_w(px(0.))
+                        .text_size(px(12.5))
+                        .text_color(theme.text)
+                        .child(format!("{} — {caption}", shortcut.label())),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.click_paste_shortcut(shortcut, window, cx);
+                }));
+            list = list.child(row);
+        }
+
+        div()
+            .absolute()
+            .left(px(14.))
+            .bottom(px(56.))
+            .w(px(278.))
+            .p(px(12.))
+            .rounded(px(16.))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .text_color(theme.text)
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.))
+                    .mx(px(2.))
+                    .mb(px(8.))
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.muted)
+                    .child("КАК ВСТАВЛЯТЬ")
+                    .child(
+                        div()
+                            .id("paste-close")
+                            .cursor_pointer()
+                            .size(px(24.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(18.))
+                            .line_height(relative(1.0))
+                            .text_color(theme.muted)
+                            .child("×")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.click_close_paste_popover(window, cx);
+                            })),
+                    ),
+            )
+            .child(list)
+    }
 }
 
 impl Render for SessionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(window.appearance());
-        if matches!(
-            self.session.state(),
-            AppState::Inserting | AppState::Closed(_)
-        ) && !self.shows_insert_failure()
-        {
+        if matches!(self.session.state(), AppState::Closed(_)) || self.window_removed {
             div().size_full().bg(theme.surface).into_any_element()
         } else {
             self.render_window(&theme, cx).into_any_element()
@@ -1402,6 +1631,12 @@ fn list_devices() -> Vec<InputDevice> {
             Vec::new()
         }
     }
+}
+
+/// The paste-shortcut chip shows only in Wayland sessions and never on the
+/// insertion failure footer.
+fn paste_chip_visible(wayland: bool, insert_failed: bool) -> bool {
+    wayland && !insert_failed
 }
 
 /// Status chip copy and dot tone for a lifecycle state.
@@ -1849,5 +2084,13 @@ mod tests {
             assert!((0.0..=0.8).contains(&delay));
             assert!((0.75..=1.25).contains(&duration));
         }
+    }
+
+    #[test]
+    fn paste_chip_is_shown_only_in_wayland_and_not_on_failure() {
+        assert!(paste_chip_visible(true, false));
+        assert!(!paste_chip_visible(false, false));
+        assert!(!paste_chip_visible(true, true));
+        assert!(!paste_chip_visible(false, true));
     }
 }
