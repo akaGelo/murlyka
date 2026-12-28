@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     Bounds, ClickEvent, Context, Div, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton,
-    MouseDownEvent, QuitMode, Render, Svg, TitlebarOptions, Window, WindowBounds,
-    WindowDecorations, WindowKind, WindowOptions, div, linear_color_stop, linear_gradient, px,
-    relative, size, svg,
+    MouseDownEvent, QuitMode, Render, ScrollEvent, ScrollHandle, Svg, TitlebarOptions, Window,
+    WindowBounds, WindowDecorations, WindowKind, WindowOptions, div, linear_color_stop,
+    linear_gradient, point, px, relative, size, svg,
 };
 use murlyka_core::insert::InsertError;
 use murlyka_core::lifecycle::{AppState, RecordPhase};
@@ -46,6 +46,24 @@ const WAVE_BARS: usize = 30;
 const WAVE_BASE_HEIGHT: f32 = 8.0;
 /// Extra random height range of each wave bar in logical pixels.
 const WAVE_HEIGHT_RANGE: f32 = 26.0;
+/// Top inset of the draft text inside the draft area.
+const DRAFT_TEXT_TOP: f32 = 5.0;
+/// Bottom inset of the draft text inside the draft area.
+const DRAFT_TEXT_BOTTOM: f32 = 2.0;
+/// Right inset of the draft text leaving room for the scrollbar.
+const DRAFT_TEXT_RIGHT: f32 = 10.0;
+/// Bottom padding inside the scroll viewport above the Backspace hint.
+const DRAFT_TEXT_BOTTOM_PADDING: f32 = 12.0;
+/// Width of the draft scrollbar in logical pixels.
+const SCROLLBAR_WIDTH: f32 = 3.0;
+/// Minimum height of the draft scrollbar thumb in logical pixels.
+const SCROLLBAR_MIN_THUMB: f32 = 24.0;
+/// Time constant of the eased draft follow scroll.
+const DRAFT_FOLLOW_TIME_CONSTANT: Duration = Duration::from_millis(70);
+/// Remaining distance below which the follow scroll snaps to the end.
+const DRAFT_FOLLOW_SNAP: f32 = 0.5;
+/// Tolerance between the scroll offset and the end of the draft.
+const DRAFT_END_TOLERANCE: f32 = 1.0;
 
 /// Session facts resolved before the window starts.
 pub struct WindowSetup {
@@ -168,6 +186,9 @@ struct SessionView {
     initial_focus_done: bool,
     window_removed: bool,
     inserting_in_flight: bool,
+    draft_scroll: ScrollHandle,
+    draft_follow: DraftFollow,
+    last_draft_tick: Option<Instant>,
 }
 
 impl SessionView {
@@ -215,6 +236,9 @@ impl SessionView {
             initial_focus_done: false,
             window_removed: false,
             inserting_in_flight: false,
+            draft_scroll: ScrollHandle::new(),
+            draft_follow: DraftFollow::default(),
+            last_draft_tick: None,
         }
     }
 
@@ -365,11 +389,46 @@ impl SessionView {
             }
         }
 
+        let scroll_changed = self.advance_draft_scroll(Instant::now());
         let animating = matches!(self.session.state(), AppState::Record(_));
-        if changed || animating {
+        if changed || animating || scroll_changed {
             cx.notify();
         }
         !matches!(self.session.state(), AppState::Closed(_))
+    }
+
+    /// Advances the eased follow scroll one tick and returns whether the
+    /// window needs a repaint.
+    fn advance_draft_scroll(&mut self, now: Instant) -> bool {
+        let elapsed = self
+            .last_draft_tick
+            .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
+        self.last_draft_tick = Some(now);
+        if !matches!(
+            self.display_state(),
+            AppState::Record(_) | AppState::Finalizing
+        ) {
+            return false;
+        }
+        if self.session.draft_is_empty() {
+            let moved = reset_draft_scroll(&self.draft_scroll);
+            let resumed = self.draft_follow.reset();
+            return moved || resumed;
+        }
+        let offset = self.draft_scroll.offset();
+        let max_offset = self.draft_scroll.max_offset();
+        let offset_y = f32::from(offset.y);
+        let max_offset_y = f32::from(max_offset.y);
+        let resumed = self.draft_follow.settle(offset_y, max_offset_y);
+        if !self.draft_follow.following() {
+            return resumed;
+        }
+        let next_y = eased_follow_offset(offset_y, -max_offset_y, elapsed);
+        let moved = next_y != offset_y;
+        if moved {
+            self.draft_scroll.set_offset(point(offset.x, px(next_y)));
+        }
+        resumed || moved
     }
 
     fn handle_download_event(
@@ -942,7 +1001,9 @@ impl SessionView {
                 self.render_error_screen(theme, cx)
             }
             AppState::Welcome => self.render_welcome_screen(theme, cx),
-            AppState::Record(_) | AppState::Finalizing => self.render_record_screen(state, theme),
+            AppState::Record(_) | AppState::Finalizing => {
+                self.render_record_screen(state, theme, cx)
+            }
             AppState::NoMic => self.render_no_mic_screen(theme, cx),
             AppState::Inserting if self.shows_insert_failure() => {
                 self.render_insert_error_screen(theme, cx)
@@ -1134,7 +1195,7 @@ impl SessionView {
         }
     }
 
-    fn render_record_screen(&self, state: AppState, theme: &Theme) -> Div {
+    fn render_record_screen(&self, state: AppState, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let draft = self.session.draft();
         let has_draft = !draft.is_empty();
         let placeholder = if has_draft {
@@ -1145,6 +1206,11 @@ impl SessionView {
             Some(("просыпаюсь…", theme.muted_2, true))
         } else {
             Some(("скажи что-нибудь…", theme.muted_2, true))
+        };
+        let scroll_thumb = if has_draft {
+            draft_scroll_thumb(&self.draft_scroll)
+        } else {
+            None
         };
 
         div()
@@ -1183,11 +1249,23 @@ impl SessionView {
                         div()
                             .id("draft-text")
                             .absolute()
-                            .top(px(5.))
+                            .top(px(DRAFT_TEXT_TOP))
                             .left(px(0.))
-                            .right(px(4.))
-                            .bottom(px(2.))
+                            .right(px(DRAFT_TEXT_RIGHT))
+                            .bottom(px(DRAFT_TEXT_BOTTOM))
                             .overflow_y_scroll()
+                            .track_scroll(&self.draft_scroll)
+                            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                                // Positive delta scrolls toward the top; without
+                                // overflow there is no position to hold.
+                                let delta = event.delta.pixel_delta(window.line_height());
+                                if this.draft_scroll.max_offset().y > px(0.)
+                                    && this.draft_follow.wheel(f32::from(delta.y))
+                                {
+                                    cx.notify();
+                                }
+                            }))
+                            .pb(px(DRAFT_TEXT_BOTTOM_PADDING))
                             .font_family(self.fonts.serif.clone())
                             .text_size(px(21.))
                             .line_height(relative(1.46))
@@ -1207,6 +1285,18 @@ impl SessionView {
                                 .text_color(color)
                                 .when(italic, |placeholder| placeholder.italic())
                                 .child(text),
+                        )
+                    })
+                    .when_some(scroll_thumb, |parent, thumb| {
+                        parent.child(
+                            div()
+                                .absolute()
+                                .top(px(DRAFT_TEXT_TOP + thumb.top))
+                                .right(px(0.))
+                                .w(px(SCROLLBAR_WIDTH))
+                                .h(px(thumb.height))
+                                .rounded(px(SCROLLBAR_WIDTH / 2.0))
+                                .bg(theme.border),
                         )
                     }),
             )
@@ -1637,6 +1727,112 @@ fn list_devices() -> Vec<InputDevice> {
 /// insertion failure footer.
 fn paste_chip_visible(wayland: bool, insert_failed: bool) -> bool {
     wayland && !insert_failed
+}
+
+/// Sticky end-follow state of the live draft scroll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DraftFollow {
+    following: bool,
+}
+
+impl Default for DraftFollow {
+    fn default() -> Self {
+        Self { following: true }
+    }
+}
+
+impl DraftFollow {
+    /// Pauses following on an upward wheel gesture; returns whether it changed.
+    fn wheel(&mut self, delta_y: f32) -> bool {
+        let changed = delta_y > 0.0 && self.following;
+        if changed {
+            self.following = false;
+        }
+        changed
+    }
+
+    /// Resumes following once the scroll offset returns to the draft end.
+    fn settle(&mut self, offset_y: f32, max_offset_y: f32) -> bool {
+        let changed = !self.following && draft_at_end(offset_y, max_offset_y);
+        if changed {
+            self.following = true;
+        }
+        changed
+    }
+
+    /// Restores following when the draft becomes empty.
+    fn reset(&mut self) -> bool {
+        let changed = !self.following;
+        self.following = true;
+        changed
+    }
+
+    fn following(&self) -> bool {
+        self.following
+    }
+}
+
+/// Whether the scroll offset is within one pixel of the draft end.
+fn draft_at_end(offset_y: f32, max_offset_y: f32) -> bool {
+    (offset_y + max_offset_y).abs() <= DRAFT_END_TOLERANCE
+}
+
+/// Moves the scroll offset toward the target with an exponential ease.
+fn eased_follow_offset(current: f32, target: f32, elapsed: Duration) -> f32 {
+    let remaining = target - current;
+    if remaining.abs() < DRAFT_FOLLOW_SNAP {
+        return target;
+    }
+    let alpha = 1.0 - (-elapsed.as_secs_f32() / DRAFT_FOLLOW_TIME_CONSTANT.as_secs_f32()).exp();
+    let next = current + remaining * alpha;
+    if (target - next).abs() < DRAFT_FOLLOW_SNAP {
+        target
+    } else {
+        next
+    }
+}
+
+/// Scrollbar thumb position and height in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ScrollThumb {
+    top: f32,
+    height: f32,
+}
+
+/// Computes the scrollbar thumb for the draft viewport, hiding it when the
+/// draft fits without overflow.
+fn scrollbar_thumb(viewport_height: f32, offset_y: f32, max_offset_y: f32) -> Option<ScrollThumb> {
+    if viewport_height <= 0.0 || max_offset_y <= 0.0 {
+        return None;
+    }
+    let content_height = viewport_height + max_offset_y;
+    let min_height = SCROLLBAR_MIN_THUMB.min(viewport_height);
+    let height =
+        (viewport_height * viewport_height / content_height).clamp(min_height, viewport_height);
+    let progress = (-offset_y / max_offset_y).clamp(0.0, 1.0);
+    Some(ScrollThumb {
+        top: progress * (viewport_height - height),
+        height,
+    })
+}
+
+fn draft_scroll_thumb(handle: &ScrollHandle) -> Option<ScrollThumb> {
+    scrollbar_thumb(
+        f32::from(handle.bounds().size.height),
+        f32::from(handle.offset().y),
+        f32::from(handle.max_offset().y),
+    )
+}
+
+/// Moves the draft scroll to the top; returns whether it moved.
+fn reset_draft_scroll(handle: &ScrollHandle) -> bool {
+    let zero = point(px(0.), px(0.));
+    if handle.offset() == zero {
+        false
+    } else {
+        handle.set_offset(zero);
+        true
+    }
 }
 
 /// Status chip copy and dot tone for a lifecycle state.
@@ -2092,5 +2288,107 @@ mod tests {
         assert!(!paste_chip_visible(false, false));
         assert!(!paste_chip_visible(true, true));
         assert!(!paste_chip_visible(false, true));
+    }
+
+    #[test]
+    fn draft_follow_pauses_on_wheel_up_and_resumes_at_end() {
+        let mut follow = DraftFollow::default();
+        assert!(follow.following());
+        assert!(!follow.wheel(-24.0));
+        assert!(follow.following());
+        assert!(follow.wheel(24.0));
+        assert!(!follow.following());
+        assert!(!follow.wheel(-24.0));
+        assert!(!follow.wheel(24.0));
+        assert!(!follow.settle(-250.0, 400.0));
+        assert!(!follow.following());
+        assert!(follow.settle(-399.5, 400.0));
+        assert!(follow.following());
+        assert!(!follow.settle(-399.5, 400.0));
+    }
+
+    #[test]
+    fn empty_draft_resets_scroll_to_top_and_follows_again() {
+        let handle = ScrollHandle::new();
+        handle.set_offset(point(px(0.), px(-120.)));
+        let mut follow = DraftFollow::default();
+        assert!(follow.wheel(12.0));
+        assert!(reset_draft_scroll(&handle));
+        assert_eq!(handle.offset(), point(px(0.), px(0.)));
+        assert!(follow.reset());
+        assert!(follow.following());
+        assert!(!reset_draft_scroll(&handle));
+        assert!(!follow.reset());
+    }
+
+    #[test]
+    fn draft_end_tolerance_is_one_pixel() {
+        assert!(draft_at_end(0.0, 0.0));
+        assert!(draft_at_end(-400.0, 400.0));
+        assert!(draft_at_end(-399.0, 400.0));
+        assert!(!draft_at_end(-398.9, 400.0));
+        assert!(!draft_at_end(0.0, 10.0));
+    }
+
+    #[test]
+    fn eased_follow_converges_and_snaps() {
+        let target = -240.0;
+        let step = Duration::from_millis(33);
+        let mut offset = 0.0_f32;
+        let mut steps = 0;
+        while offset != target {
+            let next = eased_follow_offset(offset, target, step);
+            assert!(next < offset && next >= target);
+            offset = next;
+            steps += 1;
+            assert!(steps < 60, "follow did not converge in 60 ticks");
+        }
+        assert!(steps > 1);
+        assert_eq!(eased_follow_offset(target, target, step), target);
+        assert_eq!(eased_follow_offset(target + 0.4, target, step), target);
+        assert_eq!(eased_follow_offset(target - 0.4, target, step), target);
+        assert_eq!(eased_follow_offset(0.0, 0.4, step), 0.4);
+
+        let short = eased_follow_offset(0.0, 10.0, Duration::from_millis(33));
+        let long = eased_follow_offset(0.0, 10.0, Duration::from_millis(66));
+        assert!(short > 0.0 && short < 10.0);
+        assert!(long > short && long < 10.0);
+        assert_eq!(
+            eased_follow_offset(0.0, 10.0, Duration::ZERO),
+            0.0,
+            "zero elapsed time must not move the offset"
+        );
+
+        let shrinking = eased_follow_offset(-300.0, -200.0, step);
+        assert!(shrinking > -300.0 && shrinking < -200.0);
+    }
+
+    #[test]
+    fn scrollbar_thumb_hides_without_overflow_and_clamps_to_minimum() {
+        assert_eq!(scrollbar_thumb(220.0, 0.0, 0.0), None);
+        assert_eq!(scrollbar_thumb(0.0, -10.0, 10.0), None);
+
+        let content_height = 220.0 + 110.0;
+        let expected_height = 220.0 * 220.0 / content_height;
+        let top = scrollbar_thumb(220.0, 0.0, 110.0).expect("thumb when draft overflows");
+        assert!((top.height - expected_height).abs() < 0.001);
+        assert_eq!(top.top, 0.0);
+
+        let middle = scrollbar_thumb(220.0, -55.0, 110.0).expect("thumb in the middle");
+        assert!((middle.top - (220.0 - expected_height) / 2.0).abs() < 0.001);
+
+        let bottom = scrollbar_thumb(220.0, -110.0, 110.0).expect("thumb at the draft end");
+        assert!((bottom.top - (220.0 - expected_height)).abs() < 0.001);
+
+        let clamped = scrollbar_thumb(220.0, -10_000.0, 10_000.0).expect("clamped thumb");
+        assert_eq!(clamped.height, SCROLLBAR_MIN_THUMB);
+        assert!((clamped.top - (220.0 - SCROLLBAR_MIN_THUMB)).abs() < 0.001);
+
+        let tiny = scrollbar_thumb(10.0, -100.0, 100.0).expect("thumb in a tiny viewport");
+        assert_eq!(tiny.height, 10.0);
+        assert_eq!(tiny.top, 0.0);
+
+        let above_top = scrollbar_thumb(220.0, 40.0, 110.0).expect("clamped to the top");
+        assert_eq!(above_top.top, 0.0);
     }
 }

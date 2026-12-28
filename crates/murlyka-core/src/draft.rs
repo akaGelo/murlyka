@@ -46,6 +46,21 @@ impl DraftEditor {
         self.render().0
     }
 
+    /// Whether the visible draft has no non-whitespace characters.
+    ///
+    /// Equivalent to `draft().is_empty()` without rendering the draft text.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        let raw_empty = self.raw.chars().enumerate().all(|(index, ch)| {
+            ch.is_whitespace()
+                || self
+                    .deleted
+                    .iter()
+                    .any(|&(start, end)| index >= start && index < end)
+        });
+        raw_empty && self.inserted.iter().all(|&(_, ch)| ch.is_whitespace())
+    }
+
     /// Deletes the last word of the visible draft, including attached signs.
     ///
     /// Returns `false` when the draft has no non-whitespace character.
@@ -413,6 +428,21 @@ mod tests {
         let mut editor = DraftEditor::new();
         assert!(editor.apply_partial(raw));
         editor
+    }
+
+    #[test]
+    fn is_empty_matches_draft_and_tracks_edits() {
+        let blank = editor_with("   ");
+        assert_eq!(blank.is_empty(), blank.draft().is_empty());
+        assert!(blank.is_empty());
+
+        let mut editor = editor_with("утро");
+        assert!(!editor.is_empty());
+        assert!(editor.add_sign('.'));
+        assert!(!editor.is_empty());
+        assert!(editor.delete_last_word());
+        assert_eq!(editor.is_empty(), editor.draft().is_empty());
+        assert!(editor.is_empty());
     }
 
     #[test]
