@@ -510,6 +510,9 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
                   <div class="progress-meta"><span id="progressBytes">0 из 259 МБ</span><span id="progressTime">≈ 30 сек</span></div>
                 </div>
                 <p class="fine">можно не смотреть — я мурлыкну, когда буду готова</p>
+                <div class="button-row">
+                  <button type="button" class="btn btn-ghost" id="downloadLater">Позже</button>
+                </div>
               </section>
 
               <section class="view view-record" id="viewRecord">
@@ -629,6 +632,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
                 <p class="lead">Не удалось загрузить модель GigaAM-v4. Проверь соединение — и попробуем ещё раз.</p>
                 <div class="button-row">
                   <button type="button" class="btn btn-primary" id="errorRetry">Попробовать снова</button>
+                  <button type="button" class="btn btn-ghost" id="errorLater">Позже</button>
                 </div>
               </section>
             </div>
@@ -1219,6 +1223,8 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
   });
   $("#nomicRetry").addEventListener("click", startRecording);
   $("#errorRetry").addEventListener("click", startDownload);
+  $("#downloadLater").addEventListener("click", cancelSession);
+  $("#errorLater").addEventListener("click", cancelSession);
   $("#welcomeStart").addEventListener("click", startRecording);
 
   $$("[data-theme-btn]").forEach((btn) => {
@@ -1288,7 +1294,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
         event.preventDefault();
         cancelSession();
       }
-    } else if (state.view === "no-mic" || state.view === "error") {
+    } else if (state.view === "no-mic" || state.view === "error" || state.view === "download") {
       if (event.key === "Escape") {
         event.preventDefault();
         cancelSession();
