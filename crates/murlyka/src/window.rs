@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     Bounds, ClickEvent, Context, Div, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton,
-    MouseDownEvent, QuitMode, Render, ScrollEvent, ScrollHandle, Svg, TitlebarOptions, Window,
-    WindowBounds, WindowDecorations, WindowKind, WindowOptions, div, linear_color_stop,
-    linear_gradient, point, px, relative, size, svg,
+    MouseDownEvent, QuitMode, Render, ScrollEvent, ScrollHandle, Svg, TitlebarOptions,
+    Transformation, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, div,
+    linear_color_stop, linear_gradient, point, px, radians, relative, size, svg,
 };
 use murlyka_core::insert::InsertError;
 use murlyka_core::lifecycle::{AppState, RecordPhase};
@@ -21,6 +21,7 @@ use murlyka_core::state::{Config, PasteShortcut};
 
 use crate::assets::Assets;
 use crate::audio::{self, Capture, InputDevice};
+use crate::cat_face::{self, CatAnimation, CatPose, FacePart, FacePhase};
 use crate::config;
 use crate::engine::{self, EngineCommand, EngineEvent};
 use crate::focus::{self, FocusReturn};
@@ -36,7 +37,7 @@ const WINDOW_WIDTH: f32 = 408.0;
 const WINDOW_HEIGHT: f32 = 468.0;
 /// Size of the model package in decimal megabytes shown in the download copy.
 const MODEL_SIZE_MEGABYTES: u64 = 259;
-/// Foreground ticker interval for wave animation, timers and event draining.
+/// Foreground ticker interval for face animation, timers and event draining.
 const TICK_INTERVAL: Duration = Duration::from_millis(33);
 /// How long the empty-draft hint stays before returning to the phase placeholder.
 const HINT_DURATION: Duration = Duration::from_millis(1_300);
@@ -46,12 +47,12 @@ const TYPING_PAUSE: Duration = Duration::from_millis(800);
 const RECORD_HINT: &str = "стереть · печатай, что не выговорить";
 /// Welcome intro paragraph.
 const WELCOME_LEAD: &str = "Привет! Это Мурлыка — я слушаю тебя и бережно записываю каждое слово, а что не выговорить — можно напечатать: я не перестану слушать.";
-/// Number of bars in the recording wave.
-const WAVE_BARS: usize = 30;
-/// Minimum bar height of the recording wave in logical pixels.
-const WAVE_BASE_HEIGHT: f32 = 8.0;
-/// Extra random height range of each wave bar in logical pixels.
-const WAVE_HEIGHT_RANGE: f32 = 26.0;
+/// Display width of the cat face on the record screen.
+const CAT_FACE_WIDTH: f32 = 112.0;
+/// Display height of the cat face preserving its view box aspect ratio.
+const CAT_FACE_HEIGHT: f32 = CAT_FACE_WIDTH * cat_face::VIEW_BOX.1 / cat_face::VIEW_BOX.0;
+/// Height of the fixed cat stage above the draft.
+const CAT_STAGE_HEIGHT: f32 = 94.0;
 /// Top inset of the draft text inside the draft area.
 const DRAFT_TEXT_TOP: f32 = 5.0;
 /// Bottom inset of the draft text inside the draft area.
@@ -70,6 +71,185 @@ const DRAFT_FOLLOW_TIME_CONSTANT: Duration = Duration::from_millis(70);
 const DRAFT_FOLLOW_SNAP: f32 = 0.5;
 /// Tolerance between the scroll offset and the end of the draft.
 const DRAFT_END_TOLERANCE: f32 = 1.0;
+
+/// Colour role of one cat face layer in the active theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FaceInk {
+    Fill,
+    Line,
+    Ear,
+    Shadow,
+    Surface,
+    Whisker,
+}
+
+impl FaceInk {
+    fn color(self, theme: &Theme) -> Hsla {
+        match self {
+            Self::Fill => theme.cat_fill,
+            Self::Line => theme.cat_line,
+            Self::Ear => theme.cat_ear,
+            Self::Shadow => theme.cat_shadow,
+            Self::Surface => theme.surface,
+            Self::Whisker => theme.cat_line.opacity(0.55),
+        }
+    }
+}
+
+/// Pose value that controls the opacity of a cat face layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FaceAlpha {
+    Full,
+    Blush,
+    EyesOpen,
+    EyesClosed,
+    Arcs,
+}
+
+impl FaceAlpha {
+    fn value(self, pose: &CatPose) -> f32 {
+        match self {
+            Self::Full => 1.0,
+            Self::Blush => pose.blush_alpha,
+            Self::EyesOpen => pose.eyes_open_alpha,
+            Self::EyesClosed => pose.eyes_closed_alpha,
+            Self::Arcs => pose.arc_alpha,
+        }
+    }
+}
+
+/// One embedded layer of the «Слухач» cat face.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CatFaceLayer {
+    path: &'static str,
+    part: FacePart,
+    ink: FaceInk,
+    alpha: FaceAlpha,
+}
+
+/// Layers of the cat face in paint order, back to front.
+const CAT_FACE_LAYERS: &[CatFaceLayer] = &[
+    CatFaceLayer {
+        path: "assets/cat-face-shadow.svg",
+        part: FacePart::Shadow,
+        ink: FaceInk::Shadow,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-ear-l-fill.svg",
+        part: FacePart::EarLeft,
+        ink: FaceInk::Fill,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-ear-l-line.svg",
+        part: FacePart::EarLeft,
+        ink: FaceInk::Line,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-ear-l-inner.svg",
+        part: FacePart::EarLeft,
+        ink: FaceInk::Ear,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-ear-r-fill.svg",
+        part: FacePart::EarRight,
+        ink: FaceInk::Fill,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-ear-r-line.svg",
+        part: FacePart::EarRight,
+        ink: FaceInk::Line,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-ear-r-inner.svg",
+        part: FacePart::EarRight,
+        ink: FaceInk::Ear,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-head-fill.svg",
+        part: FacePart::Head,
+        ink: FaceInk::Fill,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-head-line.svg",
+        part: FacePart::Head,
+        ink: FaceInk::Line,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-blush.svg",
+        part: FacePart::Head,
+        ink: FaceInk::Ear,
+        alpha: FaceAlpha::Blush,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-eyes-white.svg",
+        part: FacePart::Eyes,
+        ink: FaceInk::Surface,
+        alpha: FaceAlpha::EyesOpen,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-eyes-line.svg",
+        part: FacePart::Eyes,
+        ink: FaceInk::Line,
+        alpha: FaceAlpha::EyesOpen,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-pupil-l.svg",
+        part: FacePart::PupilLeft,
+        ink: FaceInk::Line,
+        alpha: FaceAlpha::EyesOpen,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-pupil-r.svg",
+        part: FacePart::PupilRight,
+        ink: FaceInk::Line,
+        alpha: FaceAlpha::EyesOpen,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-eyes-closed.svg",
+        part: FacePart::ClosedEyes,
+        ink: FaceInk::Line,
+        alpha: FaceAlpha::EyesClosed,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-nose.svg",
+        part: FacePart::Head,
+        ink: FaceInk::Ear,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-mouth.svg",
+        part: FacePart::Head,
+        ink: FaceInk::Line,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-whiskers-l.svg",
+        part: FacePart::WhiskersLeft,
+        ink: FaceInk::Whisker,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-whiskers-r.svg",
+        part: FacePart::WhiskersRight,
+        ink: FaceInk::Whisker,
+        alpha: FaceAlpha::Full,
+    },
+    CatFaceLayer {
+        path: "assets/cat-face-arcs.svg",
+        part: FacePart::Arcs,
+        ink: FaceInk::Line,
+        alpha: FaceAlpha::Arcs,
+    },
+];
 
 /// Session facts resolved before the window starts.
 pub struct WindowSetup {
@@ -196,6 +376,9 @@ struct SessionView {
     draft_scroll: ScrollHandle,
     draft_follow: DraftFollow,
     last_draft_tick: Option<Instant>,
+    cat: CatAnimation,
+    cat_pose: CatPose,
+    last_cat_tick: Option<Instant>,
 }
 
 impl SessionView {
@@ -213,6 +396,8 @@ impl SessionView {
             base_url,
         } = setup;
         let (session, initial_effects) = Session::new(state);
+        let cat = CatAnimation::new();
+        let cat_pose = cat.pose();
         let fonts = Fonts::resolve(&cx.text_system().all_font_names());
         let devices = if matches!(state, AppState::Record(_) | AppState::NoMic) {
             list_devices()
@@ -247,6 +432,9 @@ impl SessionView {
             draft_scroll: ScrollHandle::new(),
             draft_follow: DraftFollow::default(),
             last_draft_tick: None,
+            cat,
+            cat_pose,
+            last_cat_tick: None,
         }
     }
 
@@ -407,8 +595,32 @@ impl SessionView {
             }
         }
 
+        let phase = match self.display_state() {
+            AppState::Record(_) => Some(FacePhase::Recording),
+            AppState::Finalizing => Some(FacePhase::Finalizing),
+            _ => None,
+        };
+        if let Some(phase) = phase {
+            let now = Instant::now();
+            let elapsed = self
+                .last_cat_tick
+                .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
+            self.last_cat_tick = Some(now);
+            let voice_level = self
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.capture.as_ref())
+                .map_or(0.0, Capture::voice_level);
+            self.cat_pose = self.cat.update(elapsed, phase, voice_level);
+        } else {
+            self.last_cat_tick = None;
+        }
+
         let scroll_changed = self.advance_draft_scroll(Instant::now());
-        let animating = matches!(self.session.state(), AppState::Record(_));
+        let animating = matches!(
+            self.display_state(),
+            AppState::Record(_) | AppState::Finalizing
+        );
         if changed || animating || scroll_changed {
             cx.notify();
         }
@@ -703,6 +915,9 @@ impl SessionView {
         {
             self.record_started = Some(Instant::now());
             self.timer_secs = 0;
+            self.cat = CatAnimation::new();
+            self.cat_pose = self.cat.pose();
+            self.last_cat_tick = None;
         }
         if matches!(before, AppState::Record(_))
             && matches!(after, AppState::Finalizing)
@@ -1024,9 +1239,7 @@ impl SessionView {
                 self.render_error_screen(theme, cx)
             }
             AppState::Welcome => self.render_welcome_screen(theme, cx),
-            AppState::Record(_) | AppState::Finalizing => {
-                self.render_record_screen(state, theme, cx)
-            }
+            AppState::Record(_) | AppState::Finalizing => self.render_record_screen(theme, cx),
             AppState::NoMic => self.render_no_mic_screen(theme, cx),
             AppState::Inserting if self.shows_insert_failure() => {
                 self.render_insert_error_screen(theme, cx)
@@ -1213,17 +1426,14 @@ impl SessionView {
         }
     }
 
-    fn render_record_screen(&self, state: AppState, theme: &Theme, cx: &mut Context<Self>) -> Div {
+    fn render_record_screen(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let draft = self.session.draft();
         let has_draft = !draft.is_empty();
         let placeholder = if has_draft {
             None
-        } else if self.session.empty_hint() {
-            Some(("пока пусто — скажи что-нибудь…", theme.rec, false))
-        } else if matches!(state, AppState::Record(RecordPhase::Preparing)) {
-            Some(("просыпаюсь…", theme.muted_2, true))
         } else {
-            Some(("скажи что-нибудь…", theme.muted_2, true))
+            let (text, hint) = empty_placeholder(self.session.empty_hint());
+            Some((text, if hint { theme.rec } else { theme.muted_2 }, !hint))
         };
         let scroll_thumb = if has_draft {
             draft_scroll_thumb(&self.draft_scroll)
@@ -1257,7 +1467,7 @@ impl SessionView {
                             .child(format_timer(self.timer_secs)),
                     ),
             )
-            .child(self.render_wave(state, theme))
+            .child(self.render_cat_face(theme))
             .child(
                 div()
                     .relative()
@@ -1300,6 +1510,7 @@ impl SessionView {
                                 .font_family(self.fonts.serif.clone())
                                 .text_size(px(21.))
                                 .line_height(relative(1.46))
+                                .text_center()
                                 .text_color(color)
                                 .when(italic, |placeholder| placeholder.italic())
                                 .child(text),
@@ -1333,44 +1544,46 @@ impl SessionView {
             )
     }
 
-    fn render_wave(&self, state: AppState, theme: &Theme) -> Div {
-        let elapsed = self
-            .record_started
-            .map_or(0.0, |started| started.elapsed().as_secs_f32());
-        let (slowdown, opacity, frozen) = match state {
-            AppState::Record(RecordPhase::Preparing) => (2.2, 0.3, false),
-            AppState::Record(RecordPhase::Listening) => (1.0, 0.72, false),
-            _ => (1.0, 0.2, true),
-        };
-        let mut wave = div()
+    fn render_cat_face(&self, theme: &Theme) -> Div {
+        let unit = CAT_FACE_WIDTH / cat_face::VIEW_BOX.0;
+        let mut face = div()
+            .relative()
+            .w(px(CAT_FACE_WIDTH))
+            .h(px(CAT_FACE_HEIGHT));
+        for layer in CAT_FACE_LAYERS {
+            let pose = self
+                .cat_pose
+                .layer(layer.part, layer.alpha.value(&self.cat_pose));
+            face = face.child(
+                svg()
+                    .path(layer.path)
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+                    .w(px(CAT_FACE_WIDTH))
+                    .h(px(CAT_FACE_HEIGHT))
+                    .text_color(layer.ink.color(theme))
+                    .with_transformation(
+                        Transformation::default()
+                            .with_translation(point(
+                                px(pose.translate.0 * unit),
+                                px(pose.translate.1 * unit),
+                            ))
+                            .with_rotation(radians(pose.rotate))
+                            .with_scaling(size(pose.scale.0, pose.scale.1))
+                            .with_alpha(pose.alpha),
+                    ),
+            );
+        }
+        div()
             .flex_none()
+            .h(px(CAT_STAGE_HEIGHT))
+            .mt(px(2.))
+            .mb(px(4.))
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(3.))
-            .h(px(38.))
-            .mt(px(11.))
-            .mb(px(10.));
-        for index in 0..WAVE_BARS {
-            let (base, delay, duration) = wave_bar_shape(index);
-            let scale = if frozen {
-                0.4
-            } else {
-                let phase_u = ((elapsed + delay) / (duration * slowdown)).rem_euclid(1.0);
-                let phase = 1.0 - (2.0 * phase_u - 1.0).abs();
-                let eased = phase * phase * (3.0 - 2.0 * phase);
-                0.32 + 0.68 * eased
-            };
-            wave = wave.child(
-                div()
-                    .w(px(3.))
-                    .h(px(base * scale))
-                    .rounded(px(99.))
-                    .bg(theme.accent)
-                    .opacity(opacity),
-            );
-        }
-        wave
+            .child(face)
     }
 
     fn render_footer(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
@@ -1882,11 +2095,7 @@ fn status_for(state: AppState, insert_failed: bool) -> Status {
             text: "знакомимся",
             tone: Tone::Done,
         },
-        AppState::Record(RecordPhase::Preparing) => Status {
-            text: "просыпаюсь",
-            tone: Tone::Load,
-        },
-        AppState::Record(RecordPhase::Listening) => Status {
+        AppState::Record(_) => Status {
             text: "слушаю",
             tone: Tone::Rec,
         },
@@ -1906,6 +2115,16 @@ fn status_for(state: AppState, insert_failed: bool) -> Status {
             text: "",
             tone: Tone::Done,
         },
+    }
+}
+
+/// Copy and whether it is the transient empty-draft hint for an empty record
+/// draft.
+fn empty_placeholder(empty_hint: bool) -> (&'static str, bool) {
+    if empty_hint {
+        ("пока пусто — скажи что-нибудь…", true)
+    } else {
+        ("скажи что-нибудь…", false)
     }
 }
 
@@ -2089,22 +2308,6 @@ fn state_icon(path: &'static str, theme: &Theme) -> Div {
 
 fn format_timer(seconds: u64) -> String {
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
-}
-
-fn wave_bar_shape(index: usize) -> (f32, f32, f32) {
-    let seed = index as u32;
-    let base = WAVE_BASE_HEIGHT + hash_unit(seed + 1) * WAVE_HEIGHT_RANGE;
-    let delay = hash_unit(seed + 101) * 0.8;
-    let duration = 0.75 + hash_unit(seed + 201) * 0.5;
-    (base, delay, duration)
-}
-
-fn hash_unit(seed: u32) -> f32 {
-    let mut value = seed.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
-    value ^= value >> 13;
-    value = value.wrapping_mul(0x5BD1_E995);
-    value ^= value >> 16;
-    (value & 0xFFFF) as f32 / 65_535.0
 }
 
 fn active_device_label(devices: &[InputDevice], microphone: Option<&str>) -> String {
@@ -2343,12 +2546,50 @@ mod tests {
     }
 
     #[test]
-    fn wave_bars_stay_within_design_bounds() {
-        for index in 0..WAVE_BARS {
-            let (base, delay, duration) = wave_bar_shape(index);
-            assert!((WAVE_BASE_HEIGHT..=WAVE_BASE_HEIGHT + WAVE_HEIGHT_RANGE).contains(&base));
-            assert!((0.0..=0.8).contains(&delay));
-            assert!((0.75..=1.25).contains(&duration));
+    fn cat_face_layers_are_embedded_and_unique() {
+        let assets = crate::assets::Assets;
+        for layer in CAT_FACE_LAYERS {
+            let loaded = gpui::AssetSource::load(&assets, layer.path)
+                .expect("asset load succeeds")
+                .expect("cat face layer is embedded");
+            assert!(!loaded.is_empty(), "layer {}", layer.path);
+        }
+        let mut paths: Vec<&str> = CAT_FACE_LAYERS.iter().map(|layer| layer.path).collect();
+        let count = paths.len();
+        paths.sort_unstable();
+        paths.dedup();
+        assert_eq!(paths.len(), count, "layer paths must be unique");
+    }
+
+    #[test]
+    fn record_screen_copy_never_shows_waking_up() {
+        for phase in [RecordPhase::Preparing, RecordPhase::Listening] {
+            let status = status_for(AppState::Record(phase), false);
+            assert_eq!(
+                status,
+                Status {
+                    text: "слушаю",
+                    tone: Tone::Rec,
+                }
+            );
+        }
+        assert_eq!(empty_placeholder(false), ("скажи что-нибудь…", false));
+        assert_eq!(
+            empty_placeholder(true),
+            ("пока пусто — скажи что-нибудь…", true)
+        );
+        let record_copy = [
+            status_for(AppState::Record(RecordPhase::Preparing), false).text,
+            status_for(AppState::Record(RecordPhase::Listening), false).text,
+            status_for(AppState::Finalizing, false).text,
+            empty_placeholder(false).0,
+            empty_placeholder(true).0,
+        ];
+        for text in record_copy {
+            assert!(
+                !text.contains("просыпаюсь"),
+                "record copy must not say {text:?}"
+            );
         }
     }
 

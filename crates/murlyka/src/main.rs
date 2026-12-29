@@ -1,5 +1,6 @@
 mod assets;
 mod audio;
+mod cat_face;
 mod config;
 mod engine;
 mod focus;

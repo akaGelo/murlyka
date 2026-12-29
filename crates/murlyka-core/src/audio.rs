@@ -10,6 +10,15 @@ pub const TARGET_SAMPLE_RATE_HZ: u32 = 16_000;
 /// Input frames per resampler chunk (about 21 ms at 48 kHz).
 const RESAMPLER_CHUNK_SIZE: usize = 1024;
 
+/// RMS below which captured audio counts as silence.
+const VOICE_NOISE_GATE_RMS: f32 = 0.001;
+/// Linear gain mapping RMS above the gate to a 0..1 voice level.
+const VOICE_GAIN: f32 = 90.0;
+/// Time constant of the level rise while speech is present, in seconds.
+const VOICE_ATTACK_SECONDS: f32 = 1.0 / 16.0;
+/// Time constant of the level fall after speech stops, in seconds.
+const VOICE_RELEASE_SECONDS: f32 = 1.0 / 7.0;
+
 /// Half the range of a 16-bit sample; also the zero offset of `u16` samples.
 const I16_HALF_RANGE: f32 = 32_768.0;
 /// Half the range of a 32-bit sample; also the zero offset of `u32` samples.
@@ -233,6 +242,73 @@ fn downmix_into(interleaved: &[f32], channels: usize, out: &mut Vec<f32>) {
         let sum: f32 = frame.iter().sum();
         out.push(sum / channel_count);
     }
+}
+
+/// Smoothed voice level of captured mono 16 kHz audio.
+///
+/// The level runs from `0.0` for silence to `1.0` for loud speech. Each
+/// [`VoiceLevel::push`] measures the chunk RMS, gates and scales it, and
+/// smooths it with a faster attack than release so the recording face reacts
+/// quickly to speech and settles calmly afterwards.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VoiceLevel {
+    level: f32,
+}
+
+impl Default for VoiceLevel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl VoiceLevel {
+    /// Creates a level at silence.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { level: 0.0 }
+    }
+
+    /// Feeds one mono 16 kHz chunk and returns the smoothed level.
+    ///
+    /// Empty chunks leave the level unchanged; non-finite samples count as
+    /// silence.
+    pub fn push(&mut self, samples: &[f32]) -> f32 {
+        if samples.is_empty() {
+            return self.level;
+        }
+        let duration = samples.len() as f32 / TARGET_SAMPLE_RATE_HZ as f32;
+        let target = normalized_rms(samples);
+        let time_constant = if target > self.level {
+            VOICE_ATTACK_SECONDS
+        } else {
+            VOICE_RELEASE_SECONDS
+        };
+        let blend = 1.0 - (-duration / time_constant).exp();
+        self.level = (self.level + (target - self.level) * blend).clamp(0.0, 1.0);
+        self.level
+    }
+
+    /// Current smoothed level from `0.0` to `1.0`.
+    #[must_use]
+    pub fn level(&self) -> f32 {
+        self.level
+    }
+
+    /// Forgets the current level.
+    pub fn reset(&mut self) {
+        self.level = 0.0;
+    }
+}
+
+/// Maps a chunk's RMS above the noise gate to a clamped 0..1 level.
+fn normalized_rms(samples: &[f32]) -> f32 {
+    let mean_square =
+        samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len() as f32;
+    let rms = mean_square.sqrt();
+    if !rms.is_finite() {
+        return 0.0;
+    }
+    ((rms - VOICE_NOISE_GATE_RMS) * VOICE_GAIN).clamp(0.0, 1.0)
 }
 
 /// In-memory FIFO of audio captured while the recognizer is not ready yet.
@@ -585,6 +661,145 @@ mod tests {
         converter.push(&[], &mut out);
         converter.flush(&mut out);
         assert!(out.is_empty());
+    }
+
+    fn tone_chunk(seconds: f32, amplitude: f32) -> Vec<f32> {
+        let samples = (seconds * TARGET_RATE as f32).round() as usize;
+        (0..samples)
+            .map(|frame| {
+                let time = frame as f32 / TARGET_RATE as f32;
+                (std::f32::consts::TAU * 440.0 * time).sin() * amplitude
+            })
+            .collect()
+    }
+
+    #[test]
+    fn voice_level_rises_on_speech_and_decays_on_silence() {
+        let mut meter = VoiceLevel::new();
+        assert_eq!(meter.level(), 0.0);
+        let speech = tone_chunk(0.02, 0.5);
+        let mut previous = meter.push(&speech);
+        assert!(previous > 0.0);
+        for _ in 0..25 {
+            let level = meter.push(&speech);
+            assert!(
+                level >= previous,
+                "level fell from {previous} to {level} during speech"
+            );
+            previous = level;
+        }
+        assert!(previous > 0.5, "speech level {previous} did not rise");
+
+        let silence = vec![0.0; speech.len()];
+        for _ in 0..100 {
+            let level = meter.push(&silence);
+            assert!(
+                level <= previous,
+                "level rose from {previous} to {level} on silence"
+            );
+            previous = level;
+        }
+        assert!(previous < 0.05, "silence level {previous} did not decay");
+    }
+
+    #[test]
+    fn voice_level_attacks_faster_than_it_releases() {
+        let speech = tone_chunk(0.02, 0.8);
+        let silence = vec![0.0; speech.len()];
+
+        let mut rising = VoiceLevel::new();
+        let mut attack_chunks = 0;
+        while rising.push(&speech) < 0.5 {
+            attack_chunks += 1;
+            assert!(attack_chunks < 100, "level did not rise");
+        }
+
+        let mut falling = VoiceLevel::new();
+        for _ in 0..100 {
+            falling.push(&speech);
+        }
+        assert!(falling.level() > 0.9);
+        let mut release_chunks = 0;
+        while falling.push(&silence) > 0.5 {
+            release_chunks += 1;
+            assert!(release_chunks < 100, "level did not fall");
+        }
+
+        assert!(
+            attack_chunks < release_chunks,
+            "attack took {attack_chunks} chunks, release took {release_chunks}"
+        );
+    }
+
+    #[test]
+    fn voice_level_clamps_loud_and_quiet_input() {
+        let mut loud = VoiceLevel::new();
+        let speech = tone_chunk(0.02, 1.0);
+        for _ in 0..20 {
+            let level = loud.push(&speech);
+            assert!((0.0..=1.0).contains(&level), "level {level} out of range");
+        }
+        assert!(loud.level() > 0.99);
+
+        let mut extreme = VoiceLevel::new();
+        let clipped = tone_chunk(0.02, 10.0);
+        for _ in 0..200 {
+            extreme.push(&clipped);
+        }
+        assert!(
+            (0.999..=1.0).contains(&extreme.level()),
+            "extreme level {} must clamp to 1",
+            extreme.level()
+        );
+
+        let mut quiet = VoiceLevel::new();
+        let below_gate = tone_chunk(0.02, 0.001);
+        for _ in 0..50 {
+            assert_eq!(quiet.push(&below_gate), 0.0);
+        }
+        assert_eq!(quiet.level(), 0.0);
+    }
+
+    #[test]
+    fn voice_level_reacts_to_quiet_microphone_speech() {
+        // Core-audio probes on the owner's laptop show ambient RMS ~0.001 and
+        // quiet speech around 3-5 millivolts, so the gate must stay tiny.
+        let mut meter = VoiceLevel::new();
+        let ambient = tone_chunk(0.02, 0.0013);
+        for _ in 0..50 {
+            assert_eq!(meter.push(&ambient), 0.0);
+        }
+        let quiet_speech = tone_chunk(0.02, 0.005);
+        let mut level = 0.0;
+        for _ in 0..20 {
+            level = meter.push(&quiet_speech);
+        }
+        assert!(
+            level > 0.16,
+            "quiet speech level {level} must resume the cat face"
+        );
+    }
+
+    #[test]
+    fn voice_level_ignores_empty_chunks_and_non_finite_input() {
+        let mut meter = VoiceLevel::new();
+        assert_eq!(meter.push(&[]), 0.0);
+        let speech = tone_chunk(0.02, 0.5);
+        let level = meter.push(&speech);
+        assert!(level > 0.0);
+        assert_eq!(meter.push(&[]), level, "empty chunk must change nothing");
+        assert_eq!(meter.level(), level);
+
+        let mut broken = VoiceLevel::new();
+        for _ in 0..10 {
+            let level = broken.push(&[f32::NAN; 320]);
+            assert!(level.is_finite(), "level {level} must stay finite");
+        }
+        assert_eq!(broken.level(), 0.0);
+
+        meter.reset();
+        assert_eq!(meter.level(), 0.0);
+        assert_eq!(VoiceLevel::default().level(), 0.0);
     }
 
     #[test]

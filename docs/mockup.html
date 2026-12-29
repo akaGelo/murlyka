@@ -233,14 +233,65 @@ body[data-theme="strict"] {
 .view-record { padding-top: 5px; }
 .rec-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 10.5px; letter-spacing: .11em; text-transform: uppercase; font-weight: 600; }
 .timer { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .02em; color: var(--muted); }
-.wave { display: flex; align-items: center; justify-content: center; gap: 3px; height: 38px; margin: 11px 0 10px; flex: none; }
-.wave-bar { width: 3px; border-radius: 99px; background: var(--accent); opacity: .72; transform-origin: center; animation: wave .95s ease-in-out infinite alternate; transition: background-color .35s ease, opacity .25s ease; }
-.view-record.is-prep .wave-bar { opacity: .3; animation-duration: 2.1s; }
-.app-window[data-state="finalizing"] .wave-bar { animation-play-state: paused; opacity: .2; transform: scaleY(.4); }
+.cat-stage { flex: none; height: 94px; display: grid; place-items: center; margin: 2px 0 4px; }
+.cat-face { width: 112px; height: auto; display: block; overflow: visible; --level: 0; }
+.cat-face .cat-fill { fill: var(--cat-fill); }
+.cat-face .cat-shadow { fill: var(--cat-shadow); }
+.cat-face .cat-ear { fill: var(--cat-ear); }
+.cat-face .cat-line { fill: none; stroke: var(--cat-line); stroke-linecap: round; stroke-linejoin: round; }
+.cat-face .cat-muted-line { fill: none; stroke: var(--cat-line); stroke-width: 1.5; stroke-linecap: round; opacity: .55; }
+.cat-face .nose { fill: var(--cat-ear); stroke: var(--cat-line); stroke-width: 1.7; stroke-linejoin: round; }
+.cat-face .cat-breathe { transform-box: view-box; transform-origin: 80px 104px; animation: catBreathe 4.3s ease-in-out infinite; }
+.cat-face .cat-head { transform-box: view-box; transform-origin: 80px 95px; transition: rotate .55s ease; }
+.cat-face .ear-wrap { transform-box: view-box; transition: rotate .45s cubic-bezier(.34,1.56,.64,1), translate .45s ease; }
+.cat-face .ear-wrap-l { transform-origin: 52px 43px; }
+.cat-face .ear-wrap-r { transform-origin: 108px 43px; }
+.cat-face .ear { transform-box: view-box; }
+.cat-face .ear-l { transform-origin: 52px 43px; }
+.cat-face .ear-r { transform-origin: 108px 43px; }
+.cat-face .eyes-open { transform-box: view-box; transform-origin: 80px 63px; opacity: 1; scale: 1 1; transition: opacity .2s ease, scale .12s ease; }
+.cat-face .eyes-closed { opacity: 0; transition: opacity .18s ease; }
+.cat-face .eye-white { fill: var(--surface); stroke: var(--cat-line); stroke-width: 2.2; }
+.cat-face .pupil { fill: var(--cat-line); }
+.cat-face .glint { fill: var(--surface); }
+.cat-face .pupil-group { transform-box: fill-box; transform-origin: center; transition: scale .16s ease, translate .4s ease; }
+.cat-face .blush { fill: var(--cat-ear); opacity: 0; transition: opacity .25s ease; }
+.cat-face .whiskers { transform-box: view-box; transition: scale .18s ease; }
+.cat-face .whiskers-l { transform-origin: 66px 83px; }
+.cat-face .whiskers-r { transform-origin: 94px 83px; }
+.cat-face .sound-arcs { fill: none; stroke: var(--cat-line); stroke-width: 1.8; stroke-linecap: round; opacity: 0; transition: opacity .25s ease; }
+.cat-face[data-state="listen"] .ear-wrap-l { rotate: calc(var(--level) * -4deg); }
+.cat-face[data-state="listen"] .ear-wrap-r { rotate: calc(var(--level) * 4deg); }
+.cat-face[data-state="listen"] .pupil-group { scale: calc(1 + var(--level) * .14); }
+.cat-face[data-state="listen"] .whiskers-l,
+.cat-face[data-state="listen"] .whiskers-r { scale: calc(1 + var(--level) * .06) 1; }
+.cat-face[data-state="listen"] .blush { opacity: calc(var(--level) * .45); }
+.cat-face[data-state="listen"] .sound-arcs { opacity: calc(.14 + var(--level) * .75); }
+.cat-face[data-state="pause"] .cat-head { rotate: -3.2deg; }
+.cat-face[data-state="pause"] .cat-breathe { animation-duration: 5.8s; }
+.cat-face[data-state="pause"] .ear-wrap-l { animation: scanL 3.4s ease-in-out infinite; }
+.cat-face[data-state="pause"] .ear-wrap-r { animation: scanR 3.4s ease-in-out infinite; }
+.cat-face[data-state="pause"] .eyes-open { scale: 1 .68; }
+.cat-face[data-state="pause"] .pupil-group { animation: gazeScan 3.6s ease-in-out infinite; }
+.cat-face[data-state="pause"] .blush { opacity: .18; }
+.cat-face[data-state="final"] .ear-wrap-l { rotate: -6deg; translate: 0 1px; }
+.cat-face[data-state="final"] .ear-wrap-r { rotate: 6deg; translate: 0 1px; }
+.cat-face[data-state="final"] .eyes-open { scale: 1 .42; }
+.cat-face[data-state="final"] .blush { opacity: .12; }
+.cat-face[data-state="final"] .sound-arcs { opacity: 0; }
+.cat-face[data-state="wake"] .cat-head { animation: headWake .95s cubic-bezier(.34,1.56,.64,1) both; }
+.cat-face[data-state="wake"] .ear-wrap-l { animation: earWakeL .9s cubic-bezier(.34,1.56,.64,1) both; }
+.cat-face[data-state="wake"] .ear-wrap-r { animation: earWakeR .9s cubic-bezier(.34,1.56,.64,1) both; }
+.cat-face[data-state="wake"] .eyes-open { opacity: 0; scale: 1 .06; animation: eyesOpenWake .5s cubic-bezier(.34,1.56,.64,1) .26s forwards; }
+.cat-face[data-state="wake"] .eyes-closed { opacity: 1; animation: eyesClosedWake .32s ease .26s forwards; }
+.cat-face.blink .eyes-open { scale: 1 .08; transition: scale .09s ease; }
+.cat-face.slow-blink .eyes-open { scale: 1 .1; transition: scale .35s ease; }
+.cat-face.twitch-l .ear-l { animation: twitchL .42s ease; }
+.cat-face.twitch-r .ear-r { animation: twitchR .42s ease; }
 .draft-area { position: relative; flex: 1; min-height: 0; }
 .draft { position: absolute; inset: 0; overflow-y: auto; padding: 5px 4px 2px 0; font-family: var(--font-draft); font-size: var(--draft-size); line-height: var(--draft-line); color: var(--text); white-space: pre-wrap; word-break: break-word; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .draft-text.cut { animation: cut .18s ease; }
-.draft-placeholder { position: absolute; top: 8px; left: 0; right: 0; pointer-events: none; color: var(--muted-2); font-family: var(--font-draft); font-size: var(--draft-size); line-height: var(--draft-line); font-style: italic; }
+.draft-placeholder { position: absolute; top: 8px; left: 0; right: 0; pointer-events: none; text-align: center; color: var(--muted-2); font-family: var(--font-draft); font-size: var(--draft-size); line-height: var(--draft-line); font-style: italic; }
 .draft-hint { flex: none; display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); font-size: 11px; opacity: .55; transition: opacity .2s ease; }
 .view-record.has-draft .draft-hint { opacity: 1; }
 .view-record.is-empty .draft-placeholder { color: var(--rec); font-style: normal; }
@@ -351,12 +402,23 @@ body[data-theme="strict"] {
 body[data-theme="strict"] .ears,
 body[data-theme="strict"] .brand-mark,
 body[data-theme="strict"] .cat-sleep,
+body[data-theme="strict"] .cat-face,
 body[data-theme="strict"] .landscape,
 body[data-theme="strict"] .motes { display: none !important; }
 body[data-theme="strict"] .view .fine { font-family: var(--font-ui); font-style: normal; }
 body[data-theme="strict"] .draft-placeholder { font-style: normal; }
 
-@keyframes wave { from { transform: scaleY(.32); } to { transform: scaleY(1); } }
+@keyframes catBreathe { 0%, 100% { scale: 1 1; } 50% { scale: 1.012 1.012; } }
+@keyframes headWake { 0% { translate: 0 5px; scale: .97; } 60% { translate: 0 -1px; scale: 1.01; } 100% { translate: 0 0; scale: 1; } }
+@keyframes earWakeL { 0% { rotate: -34deg; translate: 0 6px; } 55% { rotate: 5deg; translate: 0 -1px; } 100% { rotate: 0deg; translate: 0 0; } }
+@keyframes earWakeR { 0% { rotate: 34deg; translate: 0 6px; } 55% { rotate: -5deg; translate: 0 -1px; } 100% { rotate: 0deg; translate: 0 0; } }
+@keyframes eyesOpenWake { 0% { opacity: 0; scale: 1 .06; } 35% { opacity: 1; } 100% { opacity: 1; scale: 1 1; } }
+@keyframes eyesClosedWake { to { opacity: 0; } }
+@keyframes twitchL { 0%, 100% { rotate: 0deg; } 30% { rotate: -9deg; } 60% { rotate: 3deg; } }
+@keyframes twitchR { 0%, 100% { rotate: 0deg; } 30% { rotate: 9deg; } 60% { rotate: -3deg; } }
+@keyframes gazeScan { 0%, 100% { translate: -3px 0; } 50% { translate: 3px 0; } }
+@keyframes scanL { 0%, 100% { rotate: -16deg; translate: 0 3px; } 50% { rotate: -4deg; translate: 0 2px; } }
+@keyframes scanR { 0%, 100% { rotate: 16deg; translate: 0 3px; } 50% { rotate: 4deg; translate: 0 2px; } }
 @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.82); } }
 @keyframes breathe { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(1.018) translateY(-1px); } }
 @keyframes drift { from { transform: translate3d(0, 0, 0); opacity: .35; } to { transform: translate3d(16px, -22px, 0); opacity: .8; } }
@@ -418,7 +480,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
                 </span>
                 <span>мурлыка</span>
               </div>
-              <div class="status-chip" id="statusChip" data-tone="load" aria-live="polite"><span class="status-dot" id="statusDot"></span><span id="statusText">просыпаюсь</span></div>
+              <div class="status-chip" id="statusChip" data-tone="rec" aria-live="polite"><span class="status-dot" id="statusDot"></span><span id="statusText">слушаю</span></div>
             </header>
 
             <div class="app-body">
@@ -452,10 +514,70 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
 
               <section class="view view-record" id="viewRecord">
                 <div class="rec-top"><span>черновик</span><span class="timer" id="recTimer">00:00</span></div>
-                <div class="wave" id="wave" aria-hidden="true"></div>
+                <div class="cat-stage" aria-hidden="true">
+                  <svg class="cat-face" id="catFace" data-state="wake" viewBox="0 0 160 118">
+                    <ellipse class="cat-shadow" cx="80" cy="108" rx="48" ry="6"/>
+                    <g class="cat-breathe">
+                      <g class="cat-head">
+                        <g class="ear-wrap ear-wrap-l"><g class="ear ear-l">
+                          <path class="cat-fill" d="M39 48 L42 9 L66 34 Z"/>
+                          <path class="cat-line" stroke-width="2.2" d="M39 48 L42 9 L66 34"/>
+                          <path class="cat-ear" d="M47 38 L48.5 18 L59 32 Z"/>
+                        </g></g>
+                        <g class="ear-wrap ear-wrap-r"><g class="ear ear-r">
+                          <path class="cat-fill" d="M121 48 L118 9 L94 34 Z"/>
+                          <path class="cat-line" stroke-width="2.2" d="M121 48 L118 9 L94 34"/>
+                          <path class="cat-ear" d="M113 38 L111.5 18 L101 32 Z"/>
+                        </g></g>
+                        <path class="cat-fill" d="M80 34 C110 34 130 47 130 69 C130 88 110 99 80 99 C50 99 30 88 30 69 C30 47 50 34 80 34 Z"/>
+                        <path class="cat-line" stroke-width="2.2" d="M80 34 C110 34 130 47 130 69 C130 88 110 99 80 99 C50 99 30 88 30 69 C30 47 50 34 80 34 Z"/>
+                        <ellipse class="blush" cx="47" cy="77" rx="7" ry="3.8"/>
+                        <ellipse class="blush" cx="113" cy="77" rx="7" ry="3.8"/>
+                        <g class="eyes-open">
+                          <g class="eye eye-l">
+                            <ellipse class="eye-white" cx="58" cy="64" rx="7" ry="6.4"/>
+                            <g class="pupil-group">
+                              <ellipse class="pupil" cx="58" cy="65" rx="2.4" ry="4.8"/>
+                              <circle class="glint" cx="56.8" cy="62.4" r="1.3"/>
+                            </g>
+                          </g>
+                          <g class="eye eye-r">
+                            <ellipse class="eye-white" cx="102" cy="64" rx="7" ry="6.4"/>
+                            <g class="pupil-group">
+                              <ellipse class="pupil" cx="102" cy="65" rx="2.4" ry="4.8"/>
+                              <circle class="glint" cx="100.8" cy="62.4" r="1.3"/>
+                            </g>
+                          </g>
+                        </g>
+                        <g class="eyes-closed">
+                          <path class="cat-line" stroke-width="2.2" d="M50 65 q8 5 16 0"/>
+                          <path class="cat-line" stroke-width="2.2" d="M94 65 q8 5 16 0"/>
+                        </g>
+                        <g class="nose-mouth">
+                          <path class="nose" d="M77 73 L83 73 L80 76.6 Z"/>
+                          <path class="cat-line" stroke-width="1.8" d="M80 76.6 v2.4 M80 79 q-4 2.6 -7 .4 M80 79 q4 2.6 7 .4"/>
+                        </g>
+                        <g class="whiskers whiskers-l">
+                          <path class="cat-muted-line" d="M65 81 L49 79"/>
+                          <path class="cat-muted-line" d="M65 84.5 L50 86.5"/>
+                        </g>
+                        <g class="whiskers whiskers-r">
+                          <path class="cat-muted-line" d="M95 81 L111 79"/>
+                          <path class="cat-muted-line" d="M95 84.5 L110 86.5"/>
+                        </g>
+                        <g class="sound-arcs">
+                          <path d="M20 58 q-5 8 0 16"/>
+                          <path d="M12 52 q-9 14 0 28"/>
+                          <path d="M140 58 q5 8 0 16"/>
+                          <path d="M148 52 q9 14 0 28"/>
+                        </g>
+                      </g>
+                    </g>
+                  </svg>
+                </div>
                 <div class="draft-area">
                   <div class="draft" id="draft"><span class="draft-text" id="draftText"></span></div>
-                  <div class="draft-placeholder" id="draftPlaceholder">просыпаюсь…</div>
+                  <div class="draft-placeholder" id="draftPlaceholder">скажи что-нибудь…</div>
                 </div>
                 <div class="draft-hint"><kbd>Backspace</kbd><span>стереть · печатай, что не выговорить</span></div>
               </section>
@@ -561,7 +683,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
             <button type="button" data-lang="mix" aria-pressed="false">Mix</button>
           </div>
         </div>
-        <p class="panel-note">Язык в приложении не переключается — это выбор демо-фразы. Клавиши работают как в окне: любой печатный символ — напечатать (пробел — пробел), <kbd>Backspace</kbd> — стереть напечатанное или слово, <kbd>Enter</kbd> — вставить, <kbd>Esc</kbd> — отмена, знаки <code>.,!?;:</code> — дописать.</p>
+        <p class="panel-note">Язык в приложении не переключается — это выбор демо-фразы. Клавиши работают как в окне: любой печатный символ — напечатать (пробел — пробел), <kbd>Backspace</kbd> — стереть напечатанное или слово, <kbd>Enter</kbd> — вставить, <kbd>Esc</kbd> — отмена, знаки <code>.,!?;:</code> — дописать. Мордочка на записи просыпается, реагирует на голос, после 0,8 с тишины переходит в паузу, а при <kbd>Enter</kbd> сосредоточенно собирает слова.</p>
       </section>
 
       <section class="panel-card panel-fine">
@@ -624,7 +746,10 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     timeouts: new Set(),
     timerInterval: null,
     downloadInterval: null,
-    phraseIndex: -1
+    phraseIndex: -1,
+    catLevel: 0,
+    catSilence: 0,
+    catTalkUntil: 0
   };
 
   const els = {
@@ -646,7 +771,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     draft: $("#draft"),
     draftText: $("#draftText"),
     draftPlaceholder: $("#draftPlaceholder"),
-    wave: $("#wave"),
+    catFace: $("#catFace"),
     recTimer: $("#recTimer"),
     progressTrack: $("#progressTrack"),
     progressFill: $("#progressFill"),
@@ -753,7 +878,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     const has = state.draft.length > 0;
     els.draftPlaceholder.hidden = has;
     if (!has) {
-      els.draftPlaceholder.textContent = state.phase === "prep" ? "просыпаюсь…" : "скажи что-нибудь…";
+      els.draftPlaceholder.textContent = "скажи что-нибудь…";
     }
     els.viewRecord.classList.toggle("has-draft", has);
     els.draft.scrollTop = els.draft.scrollHeight;
@@ -777,6 +902,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
       later(150 + index * 185, () => {
         if (state.view !== "record" || state.phase !== "live") return;
         appendWord(word);
+        state.catTalkUntil = performance.now() + 260;
       });
     });
   }
@@ -838,7 +964,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     els.viewRecord.classList.add("is-empty");
     setTimeout(() => {
       if (state.view === "record" && !state.draft.trim()) {
-        els.draftPlaceholder.textContent = state.phase === "prep" ? "просыпаюсь…" : "скажи что-нибудь…";
+        els.draftPlaceholder.textContent = "скажи что-нибудь…";
         els.viewRecord.classList.remove("is-empty");
       }
     }, 1300);
@@ -853,14 +979,18 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     state.draft = "";
     state.typedTail = 0;
     state.seconds = 0;
+    state.catLevel = 0;
+    state.catSilence = 0;
+    state.catTalkUntil = 0;
     els.appWindow.dataset.state = "record";
     showOnlyView("viewRecord");
-    els.viewRecord.classList.remove("has-draft", "is-empty", "is-live");
-    els.viewRecord.classList.add("is-prep");
-    setStatus("просыпаюсь", "load");
+    els.viewRecord.classList.remove("has-draft", "is-empty");
+    setStatus("слушаю", "rec");
     setFooter(true, "record");
     renderTimer();
     renderMic();
+    setCatLevel(0);
+    setCatState("wake");
     updateDraft();
     updateCurrentScenario();
     state.timerInterval = setInterval(() => {
@@ -868,11 +998,13 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
       state.seconds += 1;
       renderTimer();
     }, 1000);
+    later(1000, () => {
+      if (state.view === "record" && els.catFace.dataset.state === "wake") {
+        setCatState("listen");
+      }
+    });
     later(1050, () => {
       state.phase = "live";
-      els.viewRecord.classList.remove("is-prep");
-      els.viewRecord.classList.add("is-live");
-      setStatus("слушаю", "rec");
       updateDraft();
       startStreaming();
     });
@@ -887,7 +1019,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     stopTimers();
     state.view = "finalizing";
     els.appWindow.dataset.state = "finalizing";
-    els.viewRecord.classList.remove("is-live");
+    setCatState("final");
     setStatus("собираю слова…", "load");
     setFooter(false);
     updateCurrentScenario();
@@ -983,15 +1115,70 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     }, 150);
   }
 
-  function makeWave() {
-    for (let i = 0; i < 30; i += 1) {
-      const bar = document.createElement("i");
-      bar.className = "wave-bar";
-      bar.style.height = `${8 + Math.round(Math.random() * 26)}px`;
-      bar.style.animationDelay = `-${(Math.random() * 0.8).toFixed(2)}s`;
-      bar.style.animationDuration = `${(0.75 + Math.random() * 0.5).toFixed(2)}s`;
-      els.wave.appendChild(bar);
+  function setCatState(next) {
+    const face = els.catFace;
+    if (next === "wake") {
+      face.dataset.state = "";
+      void face.getBoundingClientRect();
     }
+    face.dataset.state = next;
+  }
+
+  function setCatLevel(level) {
+    els.catFace.style.setProperty("--level", Math.max(0, Math.min(1, level)).toFixed(3));
+  }
+
+  let catLast = performance.now();
+  let catBlinkAt = catLast + 2600;
+  let catTwitchAt = catLast + 3400;
+
+  function catFrame(now) {
+    const dt = Math.min(0.1, Math.max(0, (now - catLast) / 1000));
+    catLast = now;
+    const face = els.catFace;
+    const mode = face.dataset.state;
+    let target = 0;
+    if (state.view === "record" && state.phase === "live" && now < state.catTalkUntil) {
+      const t = now / 1000;
+      target = Math.max(0, Math.min(1,
+        0.55 + 0.25 * Math.sin(t * Math.PI * 2 * 4.2) + 0.15 * Math.sin(t * Math.PI * 2 * 1.1)));
+    }
+    const k = 1 - Math.exp(-dt * (target > state.catLevel ? 16 : 7));
+    state.catLevel += (target - state.catLevel) * k;
+    setCatLevel(state.catLevel);
+    if (mode === "listen") {
+      if (state.catLevel < 0.08) {
+        state.catSilence += dt;
+        if (state.catSilence > 0.8) setCatState("pause");
+      } else {
+        state.catSilence = 0;
+      }
+    } else if (mode === "pause" && target > 0.16) {
+      state.catSilence = 0;
+      setCatState("listen");
+    }
+    if (now >= catBlinkAt) {
+      if (mode === "listen") {
+        face.classList.add("blink");
+        setTimeout(() => face.classList.remove("blink"), 130);
+        catBlinkAt = now + 1500 + Math.random() * 3000;
+      } else if (mode === "pause") {
+        face.classList.add("slow-blink");
+        setTimeout(() => face.classList.remove("slow-blink"), 420);
+        catBlinkAt = now + 2400 + Math.random() * 2200;
+      } else {
+        catBlinkAt = now + 1000;
+      }
+    }
+    if (now >= catTwitchAt) {
+      if (mode === "listen") {
+        const cls = Math.random() < 0.5 ? "twitch-l" : "twitch-r";
+        face.classList.add(cls);
+        setTimeout(() => face.classList.remove(cls), 430);
+      }
+      catTwitchAt = now + 2100 + Math.random() * 3600;
+    }
+    requestAnimationFrame(catFrame);
   }
 
   function updateLangButtons() {
@@ -1109,7 +1296,7 @@ body[data-theme="strict"] .draft-placeholder { font-style: normal; }
     }
   });
 
-  makeWave();
+  requestAnimationFrame(catFrame);
   renderLegend("garden");
   updateLangButtons();
   renderMic();

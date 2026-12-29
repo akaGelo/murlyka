@@ -50,6 +50,86 @@ const ASSETS: &[(&str, &[u8])] = &[
         "assets/cat-muted.svg",
         include_bytes!("../assets/cat-muted.svg"),
     ),
+    (
+        "assets/cat-face-shadow.svg",
+        include_bytes!("../assets/cat-face-shadow.svg"),
+    ),
+    (
+        "assets/cat-face-ear-l-fill.svg",
+        include_bytes!("../assets/cat-face-ear-l-fill.svg"),
+    ),
+    (
+        "assets/cat-face-ear-l-line.svg",
+        include_bytes!("../assets/cat-face-ear-l-line.svg"),
+    ),
+    (
+        "assets/cat-face-ear-l-inner.svg",
+        include_bytes!("../assets/cat-face-ear-l-inner.svg"),
+    ),
+    (
+        "assets/cat-face-ear-r-fill.svg",
+        include_bytes!("../assets/cat-face-ear-r-fill.svg"),
+    ),
+    (
+        "assets/cat-face-ear-r-line.svg",
+        include_bytes!("../assets/cat-face-ear-r-line.svg"),
+    ),
+    (
+        "assets/cat-face-ear-r-inner.svg",
+        include_bytes!("../assets/cat-face-ear-r-inner.svg"),
+    ),
+    (
+        "assets/cat-face-head-fill.svg",
+        include_bytes!("../assets/cat-face-head-fill.svg"),
+    ),
+    (
+        "assets/cat-face-head-line.svg",
+        include_bytes!("../assets/cat-face-head-line.svg"),
+    ),
+    (
+        "assets/cat-face-blush.svg",
+        include_bytes!("../assets/cat-face-blush.svg"),
+    ),
+    (
+        "assets/cat-face-eyes-white.svg",
+        include_bytes!("../assets/cat-face-eyes-white.svg"),
+    ),
+    (
+        "assets/cat-face-eyes-line.svg",
+        include_bytes!("../assets/cat-face-eyes-line.svg"),
+    ),
+    (
+        "assets/cat-face-pupil-l.svg",
+        include_bytes!("../assets/cat-face-pupil-l.svg"),
+    ),
+    (
+        "assets/cat-face-pupil-r.svg",
+        include_bytes!("../assets/cat-face-pupil-r.svg"),
+    ),
+    (
+        "assets/cat-face-eyes-closed.svg",
+        include_bytes!("../assets/cat-face-eyes-closed.svg"),
+    ),
+    (
+        "assets/cat-face-nose.svg",
+        include_bytes!("../assets/cat-face-nose.svg"),
+    ),
+    (
+        "assets/cat-face-mouth.svg",
+        include_bytes!("../assets/cat-face-mouth.svg"),
+    ),
+    (
+        "assets/cat-face-whiskers-l.svg",
+        include_bytes!("../assets/cat-face-whiskers-l.svg"),
+    ),
+    (
+        "assets/cat-face-whiskers-r.svg",
+        include_bytes!("../assets/cat-face-whiskers-r.svg"),
+    ),
+    (
+        "assets/cat-face-arcs.svg",
+        include_bytes!("../assets/cat-face-arcs.svg"),
+    ),
 ];
 
 /// Asset source backed only by the embedded SVG files.
@@ -76,6 +156,30 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
+    /// Every layer of the record-screen cat face, in paint order.
+    const CAT_FACE_LAYERS: &[&str] = &[
+        "assets/cat-face-shadow.svg",
+        "assets/cat-face-ear-l-fill.svg",
+        "assets/cat-face-ear-l-line.svg",
+        "assets/cat-face-ear-l-inner.svg",
+        "assets/cat-face-ear-r-fill.svg",
+        "assets/cat-face-ear-r-line.svg",
+        "assets/cat-face-ear-r-inner.svg",
+        "assets/cat-face-head-fill.svg",
+        "assets/cat-face-head-line.svg",
+        "assets/cat-face-blush.svg",
+        "assets/cat-face-eyes-white.svg",
+        "assets/cat-face-eyes-line.svg",
+        "assets/cat-face-pupil-l.svg",
+        "assets/cat-face-pupil-r.svg",
+        "assets/cat-face-eyes-closed.svg",
+        "assets/cat-face-nose.svg",
+        "assets/cat-face-mouth.svg",
+        "assets/cat-face-whiskers-l.svg",
+        "assets/cat-face-whiskers-r.svg",
+        "assets/cat-face-arcs.svg",
+    ];
+
     #[test]
     fn embedded_assets_load_and_list() {
         let assets = Assets;
@@ -94,10 +198,30 @@ mod tests {
                 .is_none()
         );
         let listed = assets.list("assets/cat-").expect("list assets");
-        assert_eq!(listed.len(), 5);
+        assert_eq!(listed.len(), 5 + CAT_FACE_LAYERS.len());
         assert_eq!(
             assets.list("assets/").expect("list all").len(),
             ASSETS.len()
         );
+    }
+
+    #[test]
+    fn cat_face_layers_cover_every_asset_and_share_the_view_box() {
+        let assets = Assets;
+        let listed = assets
+            .list("assets/cat-face-")
+            .expect("list cat face assets");
+        assert_eq!(listed.len(), CAT_FACE_LAYERS.len());
+        for path in CAT_FACE_LAYERS {
+            let bytes = assets
+                .load(path)
+                .expect("asset load succeeds")
+                .expect("cat face layer is embedded");
+            let text = std::str::from_utf8(&bytes).expect("svg is utf-8");
+            assert!(
+                text.contains(r#"viewBox="0 0 160 118""#),
+                "{path} must use the shared cat face view box"
+            );
+        }
     }
 }
