@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/murlyka-core", "crates/murlyka"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.100"
 publish = false
@@ -17,7 +17,7 @@ cpal = "0.18.2"
 enigo = "0.6.1"
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["x11"] }
-murlyka-core = { path = "crates/murlyka-core", version = "0.2.1" }
+murlyka-core = { path = "crates/murlyka-core", version = "0.2.2" }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication", "libc"] }
 raw-window-handle = "0.6.2"
 rubato = "5.1.1"
