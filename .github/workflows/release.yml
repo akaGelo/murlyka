@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   linux-x86_64:
     name: linux-x86_64
@@ -20,6 +24,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
       - name: Install Linux build dependencies
         run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev cmake build-essential patchelf
       - name: Checkout pinned sherpa-onnx fork
@@ -28,11 +33,13 @@ jobs:
           cd sherpa-src
           git checkout ec02f3b084646ae816bf336cc45f5c224bf5ab17
       - name: Cache sherpa-onnx build
+        id: sherpa-cache
         uses: actions/cache@v4
         with:
           path: sherpa-build
           key: sherpa-capi-linux-x86_64-ec02f3b-v1
       - name: Build pinned sherpa-onnx fork (C API)
+        if: steps.sherpa-cache.outputs.cache-hit != 'true'
         run: |
           cmake -S sherpa-src -B sherpa-build \
             -DCMAKE_BUILD_TYPE=Release \
@@ -64,26 +71,30 @@ jobs:
 
   macos-aarch64:
     name: macos-aarch64
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       SHERPA_ONNX_LIB_DIR: ${{ github.workspace }}/sherpa-build/lib
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
       - name: Checkout pinned sherpa-onnx fork
         run: |
           git clone --branch feature/gigaam-v4-streaming https://github.com/ai-babai/sherpa-onnx.git sherpa-src
           cd sherpa-src
           git checkout ec02f3b084646ae816bf336cc45f5c224bf5ab17
       - name: Cache sherpa-onnx build
+        id: sherpa-cache
         uses: actions/cache@v4
         with:
           path: sherpa-build
-          key: sherpa-capi-macos-aarch64-ec02f3b-v1
+          key: sherpa-capi-macos-aarch64-ec02f3b-v2
       - name: Build pinned sherpa-onnx fork (C API)
+        if: steps.sherpa-cache.outputs.cache-hit != 'true'
         run: |
           cmake -S sherpa-src -B sherpa-build \
             -DCMAKE_BUILD_TYPE=Release \
@@ -115,26 +126,30 @@ jobs:
 
   macos-x86_64:
     name: macos-x86_64
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 90
     env:
       SHERPA_ONNX_LIB_DIR: ${{ github.workspace }}/sherpa-build/lib
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
       - name: Checkout pinned sherpa-onnx fork
         run: |
           git clone --branch feature/gigaam-v4-streaming https://github.com/ai-babai/sherpa-onnx.git sherpa-src
           cd sherpa-src
           git checkout ec02f3b084646ae816bf336cc45f5c224bf5ab17
       - name: Cache sherpa-onnx build
+        id: sherpa-cache
         uses: actions/cache@v4
         with:
           path: sherpa-build
-          key: sherpa-capi-macos-x86_64-ec02f3b-v1
+          key: sherpa-capi-macos-x86_64-ec02f3b-v2
       - name: Build pinned sherpa-onnx fork (C API)
+        if: steps.sherpa-cache.outputs.cache-hit != 'true'
         run: |
           cmake -S sherpa-src -B sherpa-build \
             -DCMAKE_BUILD_TYPE=Release \
@@ -175,17 +190,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
       - name: Checkout pinned sherpa-onnx fork
         run: |
           git clone --branch feature/gigaam-v4-streaming https://github.com/ai-babai/sherpa-onnx.git sherpa-src
           cd sherpa-src
           git checkout ec02f3b084646ae816bf336cc45f5c224bf5ab17
       - name: Cache sherpa-onnx build
+        id: sherpa-cache
         uses: actions/cache@v4
         with:
           path: sherpa-build
           key: sherpa-capi-windows-x86_64-ec02f3b-v1
       - name: Build pinned sherpa-onnx fork (C API)
+        if: steps.sherpa-cache.outputs.cache-hit != 'true'
         run: |
           $cmakeArgs = @(
             "-S", "sherpa-src",
