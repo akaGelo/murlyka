@@ -108,7 +108,7 @@ curl -fsSL https://raw.githubusercontent.com/akaGelo/murlyka/main/scripts/instal
 `murlyka-x86_64-unknown-linux-gnu.tar.gz` и `SHA256SUMS`, сверяет SHA256,
 распаковывает всё в `~/.local/lib/murlyka/` и создаёт симлинк
 `~/.local/bin/murlyka -> ../lib/murlyka/murlyka`. В конце печатается
-установленная версия (`murlyka 0.2.2`). Если `~/.local/bin` нет в `PATH`:
+установленная версия (`murlyka 0.2.3`). Если `~/.local/bin` нет в `PATH`:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -471,7 +471,7 @@ Keyboard Manager (Remap a shortcut) можно переназначить сво
 Пункты ниже проверены вживую на Linux; для macOS и Windows релизный workflow
 проверяет только сборку, подпись macOS и `--version`.
 
-1. `murlyka --version` печатает `murlyka 0.2.2` и не требует `LD_LIBRARY_PATH`.
+1. `murlyka --version` печатает `murlyka 0.2.3` и не требует `LD_LIBRARY_PATH`.
 2. Первый запуск без модели показывает загрузку в МБ и процентах, затем
    «Знакомство» и кнопку «Попробовать».
 3. Хоткей открывает окно 408×468; статус сразу «слушаю», placeholder —
@@ -511,7 +511,7 @@ Keyboard Manager (Remap a shortcut) можно переназначить сво
     окно.
 14. Windows: после распаковки
     `murlyka-x86_64-pc-windows-msvc\murlyka.exe --version` печатает
-    `murlyka 0.2.2`; при первом запуске SmartScreen обходится через
+    `murlyka 0.2.3`; при первом запуске SmartScreen обходится через
     «Подробнее» → «Выполнить в любом случае».
 
 ## Лицензия
