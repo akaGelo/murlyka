@@ -52,7 +52,7 @@ After the first successful model download the session MUST enter `welcome` with 
 - **THEN** `welcome` is skipped
 
 ### Requirement: Preparing and listening
-`record.preparing` MUST mean audio capture is already running while the model loads (status «просыпаюсь»). When the model is ready the session MUST move to `record.listening` (status «слушаю»). A model load failure MUST move the session to `error`.
+`record.preparing` MUST mean audio capture is already running while the model loads, and the window MUST present it as listening (status «слушаю»). When the model is ready the session MUST move to `record.listening`. A model load failure MUST move the session to `error`.
 
 #### Scenario: Model becomes ready
 - **WHEN** the model finishes loading during recording
