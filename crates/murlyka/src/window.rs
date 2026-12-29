@@ -296,6 +296,8 @@ pub fn run(setup: WindowSetup) -> anyhow::Result<()> {
                 ..Default::default()
             };
             let opening = cx.open_window(options, move |window, cx| {
+                #[cfg(target_os = "macos")]
+                window.set_native_titlebar_visibility(false);
                 let view = cx.new(|cx| SessionView::new(cx, setup, focus_return, terminal_target));
                 let focus = view.read(cx).focus_handle.clone();
                 window.focus(&focus, cx);
