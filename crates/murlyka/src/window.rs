@@ -1075,6 +1075,11 @@ impl SessionView {
         self.finish_click(window, cx);
     }
 
+    fn click_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_session(window, cx, |session| session.press(Key::Escape));
+        self.finish_click(window, cx);
+    }
+
     fn click_retry_microphone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_devices();
         self.run_session(window, cx, Session::retry_microphone);
@@ -1236,7 +1241,7 @@ impl SessionView {
                 downloaded_bytes,
                 total_bytes,
                 failed: false,
-            } => self.render_download_screen(downloaded_bytes, total_bytes, theme),
+            } => self.render_download_screen(downloaded_bytes, total_bytes, theme, cx),
             AppState::Download { failed: true, .. } | AppState::Error => {
                 self.render_error_screen(theme, cx)
             }
@@ -1262,6 +1267,7 @@ impl SessionView {
         downloaded_bytes: u64,
         total_bytes: u64,
         theme: &Theme,
+        cx: &mut Context<Self>,
     ) -> Div {
         let megabytes = download_megabytes(downloaded_bytes);
         let percent = download_percent(downloaded_bytes, total_bytes);
@@ -1316,6 +1322,15 @@ impl SessionView {
                 theme,
                 &self.fonts,
             ))
+            .child(
+                button_row().child(
+                    button("Позже", false, theme, &self.fonts)
+                        .id("download-later")
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.click_later(window, cx);
+                        })),
+                ),
+            )
     }
 
     fn render_welcome_screen(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
@@ -1386,13 +1401,21 @@ impl SessionView {
                 theme,
             ))
             .child(
-                button_row().child(
-                    button("Попробовать снова", true, theme, &self.fonts)
-                        .id("retry-download")
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.click_retry(window, cx);
-                        })),
-                ),
+                button_row()
+                    .child(
+                        button("Попробовать снова", true, theme, &self.fonts)
+                            .id("retry-download")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.click_retry(window, cx);
+                            })),
+                    )
+                    .child(
+                        button("Позже", false, theme, &self.fonts)
+                            .id("error-later")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.click_later(window, cx);
+                            })),
+                    ),
             )
     }
 
