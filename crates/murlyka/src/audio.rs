@@ -1,10 +1,14 @@
 //! Microphone enumeration and capture built on `cpal`.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Data, Device, DeviceId, ErrorKind, Host, InputCallbackInfo, SampleFormat, Stream};
-use murlyka_core::audio::{AudioConverter, SampleEncoding, choose_device, device_labels};
+use murlyka_core::audio::{
+    AudioConverter, SampleEncoding, VoiceLevel, choose_device, device_labels,
+};
 use thiserror::Error;
 
 /// Input device as offered to the microphone list.
@@ -105,8 +109,18 @@ fn label_devices(raw: Vec<RawInputDevice>, default_id: Option<&str>) -> Vec<Inpu
 /// Captured audio stays in memory and is never written to disk. Dropping the
 /// value stops and releases the stream.
 pub struct Capture {
-    _stream: Stream,
+    stream: Option<Stream>,
     errors: mpsc::Receiver<AudioError>,
+    voice_level: Arc<AtomicU32>,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        // Stop the stream before clearing so a callback cannot write a stale
+        // level after the reset.
+        self.stream = None;
+        store_voice_level(&self.voice_level, 0.0);
+    }
 }
 
 impl Capture {
@@ -131,12 +145,17 @@ impl Capture {
         let supported = device.default_input_config().map_err(classify_cpal_error)?;
         let encoding = encoding_for(supported.sample_format())?;
         let mut converter = AudioConverter::new(supported.sample_rate(), supported.channels())?;
+        let voice_level = Arc::new(AtomicU32::new(0));
+        let callback_level = Arc::clone(&voice_level);
+        let mut meter = VoiceLevel::new();
 
         let data_callback = move |data: &Data, _info: &InputCallbackInfo| {
             let samples = encoding.decode(data.bytes());
             let mut chunk = Vec::new();
             converter.push(&samples, &mut chunk);
             if !chunk.is_empty() {
+                let level = meter.push(&chunk);
+                store_voice_level(&callback_level, level);
                 on_samples(&chunk);
             }
         };
@@ -159,8 +178,9 @@ impl Capture {
             .map_err(classify_cpal_error)?;
         stream.play().map_err(classify_cpal_error)?;
         Ok(Self {
-            _stream: stream,
+            stream: Some(stream),
             errors: error_rx,
+            voice_level,
         })
     }
 
@@ -174,6 +194,35 @@ impl Capture {
                 Some(AudioError::Stream("error channel closed".to_owned()))
             }
         }
+    }
+
+    /// Latest smoothed voice level of the capture stream.
+    ///
+    /// Runs from `0.0` for silence to `1.0` for loud speech and is computed
+    /// from the same chunks that are passed to the sample callback.
+    #[must_use]
+    pub fn voice_level(&self) -> f32 {
+        load_voice_level(&self.voice_level)
+    }
+}
+
+/// Stores a clamped finite voice level as `f32` bits in a shared atomic.
+fn store_voice_level(level: &AtomicU32, value: f32) {
+    let value = if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    level.store(value.to_bits(), Ordering::Relaxed);
+}
+
+/// Loads a shared voice level, treating invalid bits as silence.
+fn load_voice_level(level: &AtomicU32) -> f32 {
+    let value = f32::from_bits(level.load(Ordering::Relaxed));
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }
 
@@ -396,6 +445,24 @@ mod tests {
     fn core_conversion_errors_wrap_into_audio_error() {
         let error = AudioError::from(murlyka_core::audio::AudioError::UnsupportedEncoding);
         assert!(matches!(error, AudioError::Conversion(_)), "{error:?}");
+    }
+
+    #[test]
+    fn shared_voice_level_round_trips_and_clamps() {
+        let atomic = AtomicU32::new(0);
+        assert_eq!(load_voice_level(&atomic), 0.0);
+        store_voice_level(&atomic, 0.5);
+        assert_eq!(load_voice_level(&atomic), 0.5);
+        store_voice_level(&atomic, 2.0);
+        assert_eq!(load_voice_level(&atomic), 1.0);
+        store_voice_level(&atomic, -1.0);
+        assert_eq!(load_voice_level(&atomic), 0.0);
+        store_voice_level(&atomic, f32::NAN);
+        assert_eq!(load_voice_level(&atomic), 0.0);
+        atomic.store(f32::INFINITY.to_bits(), Ordering::Relaxed);
+        assert_eq!(load_voice_level(&atomic), 0.0);
+        atomic.store(0x7fc0_0000, Ordering::Relaxed);
+        assert_eq!(load_voice_level(&atomic), 0.0);
     }
 
     #[test]
