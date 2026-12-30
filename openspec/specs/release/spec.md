@@ -30,7 +30,7 @@ The repository MUST include `LICENSE` with the MITNC-1.1 text and the owner's co
 
 #### Scenario: README covers installation and hotkeys
 - **WHEN** a reader wants to install and bind a hotkey
-- **THEN** the README documents the Linux release installer, the macOS and Windows release archives with their Gatekeeper/SmartScreen steps, building with sherpa, and hotkey setup examples for i3, GNOME, KDE, Windows and macOS
+- **THEN** the README documents the Linux release installer, the macOS and Windows release archives with their Gatekeeper/SmartScreen steps, building with sherpa, hotkey setup examples for i3, GNOME, KDE, Windows and macOS, and for macOS the Shortcuts «Открыть приложение» + «Меню „Службы“» path with the recommended `⌃⌥M` chord and links to `docs/macos.md` and `docs/macos-setup.txt`
 
 #### Scenario: README states limitations and permissions
 - **WHEN** a reader checks platform support
@@ -97,8 +97,19 @@ Because releases are not signed with an Apple Developer ID or a Windows code-sig
 
 #### Scenario: macOS user opens the downloaded app
 - **WHEN** a reader installs the macOS release
-- **THEN** the README explains removing `com.apple.quarantine` or allowing the app in Privacy & Security, launching it from Shortcuts with `open -na Murlyka.app`, and that ad-hoc updates may ask for Microphone, Accessibility and Input Monitoring again
+- **THEN** the README explains removing `com.apple.quarantine` or allowing the app in Privacy & Security, granting Microphone, Accessibility and Input Monitoring permissions in System Settings, launching the app from Shortcuts with «Открыть приложение» or `open -na Murlyka.app`, assigning the hotkey through «Меню „Службы“» in System Settings → Keyboard → Keyboard Shortcuts → Services, and that ad-hoc updates may ask for Microphone, Accessibility and Input Monitoring again
 
 #### Scenario: Windows user opens the downloaded archive
 - **WHEN** a reader installs the Windows release
 - **THEN** the README explains the SmartScreen «Windows protected your PC» prompt, «More info» → «Run anyway» or unblocking the archive, and that there is no installer
+
+### Requirement: macOS setup guide
+The repository MUST include `docs/macos.md` with screenshots of the Shortcuts setup and `docs/macos-setup.txt` as a plain-text version for agents; `README.md` MUST link both. `docs/macos.md` MUST cover install, Gatekeeper, first-run model download, permissions and re-grant after ad-hoc updates, the Shortcuts «Открыть приложение» action with «Меню „Службы“» and the `⌃⌥M` hotkey through Services, troubleshooting, and a live verification table with unverified items called out.
+
+#### Scenario: macOS guide with screenshots
+- **WHEN** a reader opens `docs/macos.md`
+- **THEN** it shows screenshots of the Shortcuts «Открыть приложение» action, the «i» panel with «Меню „Службы“» and the Services hotkey, and links `docs/macos-setup.txt`
+
+#### Scenario: text version for agents
+- **WHEN** an agent reads `docs/macos-setup.txt`
+- **THEN** it gets the install commands, the Shortcuts CLI limits (`run/list/view/sign` only), the GUI steps handed to the owner and the verification commands
