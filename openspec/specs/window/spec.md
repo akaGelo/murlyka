@@ -361,3 +361,10 @@ The download progress screen and the download/model error screen MUST show a sec
 #### Scenario: Later on download failure or model error
 - **WHEN** the session is in `download` with a failure or in `error`
 - **THEN** the window shows «Позже» next to «Попробовать снова», and clicking it closes the app without inserting text or changing configuration
+
+### Requirement: X11 window icon
+On Linux the window MUST provide the Murlyka application icon to the X11 window manager as its window icon.
+
+#### Scenario: Window opens on X11
+- **WHEN** the window opens on Linux X11 or XWayland
+- **THEN** the X11 window carries the Murlyka icon in `_NET_WM_ICON`

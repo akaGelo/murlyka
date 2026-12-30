@@ -251,6 +251,19 @@ const CAT_FACE_LAYERS: &[CatFaceLayer] = &[
     },
 ];
 
+/// PNG icon embedded for X11 window managers.
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/app-icon-256.png");
+
+/// Decodes the embedded window icon for X11 window managers.
+///
+/// Returns `None` if the embedded PNG cannot be decoded so window startup
+/// still succeeds; the unit test guards the asset itself.
+fn window_icon() -> Option<Arc<image::RgbaImage>> {
+    image::load_from_memory(WINDOW_ICON_PNG)
+        .ok()
+        .map(|icon| Arc::new(icon.to_rgba8()))
+}
+
 /// Session facts resolved before the window starts.
 pub struct WindowSetup {
     /// Startup lifecycle state.
@@ -293,6 +306,7 @@ pub fn run(setup: WindowSetup) -> anyhow::Result<()> {
                 kind: WindowKind::PopUp,
                 app_id: Some("murlyka".into()),
                 window_decorations: Some(WindowDecorations::Client),
+                icon: window_icon(),
                 ..Default::default()
             };
             let opening = cx.open_window(options, move |window, cx| {
@@ -2444,6 +2458,14 @@ mod tests {
             key_char: key_char.map(str::to_owned),
             modifiers: Modifiers::default(),
         }
+    }
+
+    #[test]
+    fn embedded_window_icon_decodes_to_transparent_256_png() {
+        let icon = window_icon().expect("embedded window icon decodes");
+        assert_eq!(icon.dimensions(), (256, 256));
+        assert_eq!(icon.get_pixel(0, 0).0[3], 0);
+        assert_eq!(icon.get_pixel(128, 128).0[3], 255);
     }
 
     fn device(id: &str, label: &str, is_default: bool) -> InputDevice {

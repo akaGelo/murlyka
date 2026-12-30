@@ -7,6 +7,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 LIB_DIR="${1:-${SHERPA_ONNX_LIB_DIR:-}}"
 BIN="$ROOT/target/release/murlyka"
+ICON_SRC="$ROOT/crates/murlyka/assets/app-icon-1024.png"
 DIST="$ROOT/dist"
 APP_NAME="Murlyka.app"
 STAGE="$DIST/$APP_NAME"
@@ -24,6 +25,7 @@ fail() {
 [ -f "$LIB_DIR/libsherpa-onnx-c-api.dylib" ] || fail "missing $LIB_DIR/libsherpa-onnx-c-api.dylib"
 [ -f "$LIB_DIR/libonnxruntime.dylib" ] || fail "missing $LIB_DIR/libonnxruntime.dylib"
 [ -f "$BIN" ] || fail "missing $BIN; build it first with: cargo build --release --locked --features sherpa"
+[ -f "$ICON_SRC" ] || fail "missing $ICON_SRC"
 for doc in LICENSE THIRD_PARTY.md README.md; do
     [ -f "$ROOT/$doc" ] || fail "missing $ROOT/$doc"
 done
@@ -48,7 +50,7 @@ VERSION=$(awk '
 ' "$ROOT/Cargo.toml")
 [ -n "$VERSION" ] || fail "cannot determine workspace version from $ROOT/Cargo.toml"
 
-for tool in codesign otool install_name_tool plutil ditto; do
+for tool in codesign otool install_name_tool plutil ditto sips iconutil; do
     command -v "$tool" >/dev/null 2>&1 || fail "required macOS tool not found: $tool"
 done
 
@@ -82,6 +84,8 @@ cat > "$CONTENTS/Info.plist" <<EOF
   <string>Мурлыка</string>
   <key>CFBundleExecutable</key>
   <string>murlyka</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>com.akagelo.murlyka</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -115,8 +119,29 @@ check_plist_value CFBundleExecutable murlyka
 check_plist_value CFBundleShortVersionString "$VERSION"
 check_plist_value CFBundleVersion "$VERSION"
 check_plist_value LSUIElement true
+check_plist_value CFBundleIconFile AppIcon
 microphone_description=$(plutil -extract NSMicrophoneUsageDescription raw "$CONTENTS/Info.plist") || fail "cannot read NSMicrophoneUsageDescription from Info.plist"
 [ -n "$microphone_description" ] || fail "NSMicrophoneUsageDescription is empty"
+
+ICONSET="$TMP_DIR/AppIcon.iconset"
+mkdir -p "$ICONSET"
+while read -r icon_name icon_size; do
+    sips -z "$icon_size" "$icon_size" "$ICON_SRC" --out "$ICONSET/$icon_name" >/dev/null \
+        || fail "cannot render $icon_name from $ICON_SRC"
+done <<EOF
+icon_16x16.png 16
+icon_16x16@2x.png 32
+icon_32x32.png 32
+icon_32x32@2x.png 64
+icon_128x128.png 128
+icon_128x128@2x.png 256
+icon_256x256.png 256
+icon_256x256@2x.png 512
+icon_512x512.png 512
+icon_512x512@2x.png 1024
+EOF
+iconutil -c icns "$ICONSET" -o "$RESOURCES_DIR/AppIcon.icns" \
+    || fail "cannot build $RESOURCES_DIR/AppIcon.icns"
 
 normalize_rpaths() {
     file="$1"
@@ -165,6 +190,9 @@ verify_app() {
     for doc in LICENSE THIRD_PARTY.md README.md LICENSES; do
         [ -e "$resources_dir/$doc" ] || fail "missing $resources_dir/$doc"
     done
+    [ -f "$resources_dir/AppIcon.icns" ] || fail "missing $resources_dir/AppIcon.icns"
+    icon_file=$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist") || fail "cannot read CFBundleIconFile from $app/Contents/Info.plist"
+    [ "$icon_file" = "AppIcon" ] || fail "Info.plist CFBundleIconFile is '$icon_file', expected 'AppIcon'"
     codesign --verify --deep --strict "$app" || fail "codesign verification failed for $app"
     check_loader_rpath "$macos_dir/murlyka"
     check_loader_rpath "$macos_dir/libsherpa-onnx-c-api.dylib"

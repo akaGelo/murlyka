@@ -18,6 +18,7 @@ cpal.workspace = true
 enigo.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+image.workspace = true
 murlyka-core.workspace = true
 sha2.workspace = true
 sherpa-onnx = { workspace = true, optional = true }
@@ -34,3 +35,6 @@ windows-sys.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit.workspace = true
+
+[build-dependencies]
+winresource.workspace = true
