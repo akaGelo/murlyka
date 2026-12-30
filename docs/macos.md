@@ -2,7 +2,7 @@
 
 Пошаговая инструкция: установка, разрешения macOS и хоткей через «Быстрые
 команды» (Shortcuts). Проверено вживую на Mac mini (Apple M4, macOS 26.6.2,
-`Murlyka.app` 0.2.5, arm64). Общая информация и Linux/Windows — в
+`Murlyka.app` 0.2.5–0.2.6, arm64). Общая информация и Linux/Windows — в
 [README](../README.md). Текстовая версия без картинок для агента или
 терминала — [`macos-setup.txt`](macos-setup.txt).
 
@@ -24,7 +24,7 @@ xattr -dr com.apple.quarantine /Applications/Murlyka.app
 /Applications/Murlyka.app/Contents/MacOS/murlyka --version
 ```
 
-Последняя команда должна напечатать `murlyka 0.2.5` (или вашу версию).
+Последняя команда должна напечатать `murlyka 0.2.6` (или вашу версию).
 Если в `/Applications` уже лежит старая копия, перед `mv` удалите её:
 `rm -rf /Applications/Murlyka.app`.
 
@@ -146,13 +146,14 @@ Murlyka → сохранить с именем «Мурлыка» → «Сист
 ## 5. Что проверено вживую на macOS
 
 Проверено 30 декабря 2026 на Mac mini (Apple M4, 16 ГБ, macOS 26.6.2, arm64),
-`Murlyka.app` 0.2.5 из GitHub Release:
+`Murlyka.app` 0.2.5–0.2.6 из GitHub Release:
 
 | Что | Результат |
 | --- | --- |
 | Скачивание архива, `SHA256SUMS`, `ditto -x -k`, установка в `/Applications`, `xattr` | ок |
-| `codesign --verify --deep --strict`, `--version` = `murlyka 0.2.5` | ок |
+| `codesign --verify --deep --strict`, `--version` = `murlyka 0.2.6` | ок |
 | Окно 408×468: текст на месте, нативной шапки с «светофором» нет | ок |
+| Иконка-мордочка в Finder и «Программах» (`AppIcon.icns`), в Dock приложения нет | ок (0.2.6) |
 | Экран загрузки модели, «Позже» закрывает окно | ок |
 | Скачивание модели с Hugging Face (259 МБ, 13 файлов) | ок |
 | Захват микрофона, живой черновик | ок |
