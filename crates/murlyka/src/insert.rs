@@ -271,6 +271,36 @@ enum KeyAction {
     Release(Key),
 }
 
+/// macOS ANSI V keycode (`kVK_ANSI_V`).
+#[cfg(target_os = "macos")]
+const MACOS_ANSI_V_KEYCODE: u32 = 9;
+/// Windows virtual-key code for V (`VK_V`).
+#[cfg(target_os = "windows")]
+const WINDOWS_VK_V: u32 = 0x56;
+
+/// The V key sent with the paste modifiers.
+///
+/// `enigo` resolves `Key::Unicode('v')` through the active keyboard layout on
+/// macOS and Windows. Under a Russian layout macOS silently falls back to
+/// keycode 0 (A), turning Cmd+V into Cmd+A, and Windows fails
+/// `VkKeyScanExW` and sends a Unicode character instead of `VK_V`, so Ctrl+V
+/// does not paste. The physical keycodes are layout independent and still
+/// match the standard paste shortcut.
+fn paste_key() -> Key {
+    #[cfg(target_os = "macos")]
+    {
+        Key::Other(MACOS_ANSI_V_KEYCODE)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Key::Other(WINDOWS_VK_V)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Key::Unicode('v')
+    }
+}
+
 fn run_paste_sequence(
     modifiers: &[Key],
     mut send: impl FnMut(KeyAction) -> bool,
@@ -284,7 +314,7 @@ fn run_paste_sequence(
         }
         pressed += 1;
     }
-    if !failed && !send(KeyAction::Click(Key::Unicode('v'))) {
+    if !failed && !send(KeyAction::Click(paste_key())) {
         failed = true;
     }
     for &modifier in modifiers[..pressed].iter().rev() {
@@ -386,6 +416,16 @@ mod tests {
     }
 
     #[test]
+    fn paste_key_matches_platform() {
+        #[cfg(target_os = "macos")]
+        assert_eq!(paste_key(), Key::Other(MACOS_ANSI_V_KEYCODE));
+        #[cfg(target_os = "windows")]
+        assert_eq!(paste_key(), Key::Other(WINDOWS_VK_V));
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        assert_eq!(paste_key(), Key::Unicode('v'));
+    }
+
+    #[test]
     fn ctrl_press_failure_stops_before_click() {
         use KeyAction::{Click, Press};
         let (result, log) = run_failing(&[Key::Control, Key::Shift], |action| {
@@ -393,7 +433,7 @@ mod tests {
         });
         assert_eq!(result, Err(InsertError::PasteFailed));
         assert_eq!(log, vec![Press(Key::Control)]);
-        assert!(!log.contains(&Click(Key::Unicode('v'))));
+        assert!(!log.contains(&Click(paste_key())));
     }
 
     #[test]
@@ -417,7 +457,7 @@ mod tests {
     fn click_failure_releases_modifiers_in_reverse_order() {
         use KeyAction::{Click, Press, Release};
         let (result, log) = run_failing(&[Key::Control, Key::Shift], |action| {
-            action == Click(Key::Unicode('v'))
+            action == Click(paste_key())
         });
         assert_eq!(result, Err(InsertError::PasteFailed));
         assert_eq!(
@@ -425,7 +465,7 @@ mod tests {
             vec![
                 Press(Key::Control),
                 Press(Key::Shift),
-                Click(Key::Unicode('v')),
+                Click(paste_key()),
                 Release(Key::Shift),
                 Release(Key::Control),
             ]
@@ -444,7 +484,7 @@ mod tests {
             vec![
                 Press(Key::Control),
                 Press(Key::Shift),
-                Click(Key::Unicode('v')),
+                Click(paste_key()),
                 Release(Key::Shift),
                 Release(Key::Control),
             ]
@@ -461,7 +501,7 @@ mod tests {
             vec![
                 Press(Key::Control),
                 Press(Key::Shift),
-                Click(Key::Unicode('v')),
+                Click(paste_key()),
                 Release(Key::Shift),
                 Release(Key::Control),
             ]
