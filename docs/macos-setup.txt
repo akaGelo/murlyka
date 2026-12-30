@@ -1,0 +1,75 @@
+Мурлыка на macOS: установка, разрешения и хоткей
+Текстовая версия для агентов и терминала. Подробная версия со скриншотами:
+docs/macos.md
+Проверено на macOS 26.6.2, Mac mini M4 (arm64), Murlyka.app 0.2.5–0.2.6.
+
+1. УСТАНОВКА (терминал)
+   uname -m                 arm64 = Apple Silicon, x86_64 = Intel
+   cd ~/Downloads
+   ZIP=murlyka-aarch64-apple-darwin.zip     # для x86_64: murlyka-x86_64-apple-darwin.zip
+   curl -fsSLO "https://github.com/akaGelo/murlyka/releases/latest/download/$ZIP"
+   curl -fsSLO https://github.com/akaGelo/murlyka/releases/latest/download/SHA256SUMS
+   shasum -a 256 -c SHA256SUMS --ignore-missing
+   ditto -x -k "$ZIP" .
+   rm -rf /Applications/Murlyka.app
+   mv Murlyka.app /Applications/
+   xattr -dr com.apple.quarantine /Applications/Murlyka.app
+   /Applications/Murlyka.app/Contents/MacOS/murlyka --version   # murlyka 0.2.6
+
+   Если Gatekeeper не пускает: Системные настройки -> Конфиденциальность и
+   безопасность -> Всё равно открыть (Open Anyway).
+
+2. РАЗРЕШЕНИЯ (владелец включает в GUI по системным запросам macOS)
+   Нужны два:
+     - Микрофон            (Microphone)
+     - Универсальный доступ (Accessibility)
+   Мониторинг ввода (Input Monitoring) на проверенном Mac mini не понадобился
+   (в TCC только Микрофон и Универсальный доступ); включать, только если
+   macOS попросит.
+   Где включить: Системные настройки -> Конфиденциальность и безопасность ->
+   соответствующий раздел -> тумблер Murlyka.
+   Запросы появляются по мере использования: микрофон при первой записи,
+   Универсальный доступ при первой вставке.
+   После обновления ad-hoc сборки разрешения может понадобиться выдать заново:
+   старую запись Murlyka удалить кнопкой «-» и добавить приложение заново.
+   Разрешение привязано к ad-hoc подписи конкретной копии: если в списке
+   оказалась другая копия Murlyka.app (тестовая сборка, ~/Downloads), вставка
+   даёт «Не получилось вставить». Удалить запись кнопкой «-» и добавить
+   /Applications/Murlyka.app через «+» (в диалоге ⌘⇧G -> путь).
+
+3. ХОТКЕЙ (только GUI; из CLI не создаётся)
+   CLI shortcuts умеет только run/list/view/sign; хоткей живёт в «Службах»
+   (pbs.plist, NSServicesStatus). Команду и сочетание делает владелец:
+     a. «Быстрые команды» (Shortcuts) -> «+» -> действие «Открыть приложение»
+        (Open App) -> выбрать Murlyka. Переименовать команду в «Мурлыка».
+     b. Кнопка «i» (Сведения) -> включить «Меню „Службы“» (Services).
+     c. Системные настройки -> Клавиатура -> Сочетания клавиш -> Службы ->
+        найти «Мурлыка» -> двойной клик по правой колонке -> Control+Option+M.
+        (Поле «Добавить сочетание клавиш» в Shortcuts часто не записывает
+        сочетание, а пробел не принимает; путь через «Службы» надёжный.)
+     d. Проверка: нажать Control+Option+M — открывается окно 408x468.
+   Рекомендуемое сочетание: Control+Option+M, то есть ⌃⌥M. Оно свободно в
+   macOS по умолчанию; на PC-клавиатуре это Ctrl + Alt + M.
+   Не занимать: ⌘Space (Spotlight), ⌃Space (раскладка), ⌘⌥Space (Finder),
+   F5/Fn (диктовка macOS).
+   Альтернатива без Shortcuts: Automator -> Quick Action «Launch Application»
+   -> Murlyka -> то же сочетание в «Службах».
+
+4. ПРОВЕРКИ ПОСЛЕ УСТАНОВКИ
+   shortcuts list                                       # команда «Мурлыка» есть
+   /Applications/Murlyka.app/Contents/MacOS/murlyka --version
+   open -na /Applications/Murlyka.app                   # запуск без хоткея
+   Модель:  ~/Library/Caches/murlyka/models/gigaam-v4-rnnt-streaming-640ms-b383b237
+            (259 МБ, 13 файлов; без модели окно откроется на экране загрузки)
+   Конфиг:  ~/Library/Application Support/murlyka/config.toml
+
+5. ЧТО ПРОВЕРЕНО ВЖИВУЮ (v0.2.5–0.2.6, macOS 26.6.2, arm64)
+   Проверено: установка из релиза и SHA256, codesign, --version, окно с текстом
+   без нативной шапки, экран загрузки и кнопка «Позже», скачивание модели,
+   захват микрофона и живой черновик, запуск по хоткею ⌃⌥M через «Быстрые
+   команды» + «Службы», разрешения Микрофон и Универсальный доступ (Мониторинг
+   ввода не потребовался), вставка по Enter в TextEdit и в Terminal под русской
+   раскладкой, иконка-мордочка в Finder и «Программах» (0.2.6).
+   После обновления ad-hoc сборки Универсальный доступ приходится выдавать
+   заново.
+   Пока не проверено: Esc с возвратом фокуса, живой прогон на Windows.
