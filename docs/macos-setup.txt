@@ -1,7 +1,7 @@
 Мурлыка на macOS: установка, разрешения и хоткей
 Текстовая версия для агентов и терминала. Подробная версия со скриншотами:
 docs/macos.md
-Проверено на macOS 26.6.2, Mac mini M4 (arm64), Murlyka.app 0.2.4.
+Проверено на macOS 26.6.2, Mac mini M4 (arm64), Murlyka.app 0.2.5.
 
 1. УСТАНОВКА (терминал)
    uname -m                 arm64 = Apple Silicon, x86_64 = Intel
@@ -14,7 +14,7 @@ docs/macos.md
    rm -rf /Applications/Murlyka.app
    mv Murlyka.app /Applications/
    xattr -dr com.apple.quarantine /Applications/Murlyka.app
-   /Applications/Murlyka.app/Contents/MacOS/murlyka --version   # murlyka 0.2.4
+   /Applications/Murlyka.app/Contents/MacOS/murlyka --version   # murlyka 0.2.5
 
    Если Gatekeeper не пускает: Системные настройки -> Конфиденциальность и
    безопасность -> Всё равно открыть (Open Anyway).
@@ -61,10 +61,12 @@ docs/macos.md
             (259 МБ, 13 файлов; без модели окно откроется на экране загрузки)
    Конфиг:  ~/Library/Application Support/murlyka/config.toml
 
-5. ЧТО ПРОВЕРЕНО ВЖИВУЮ (v0.2.4, macOS 26.6.2, arm64)
+5. ЧТО ПРОВЕРЕНО ВЖИВУЮ (v0.2.5, macOS 26.6.2, arm64)
    Проверено: установка из релиза и SHA256, codesign, --version, окно с текстом
    без нативной шапки, экран загрузки и кнопка «Позже», скачивание модели,
    захват микрофона и живой черновик, запуск по хоткею ⌃⌥M через «Быстрые
-   команды» + «Службы».
-   Пока не проверено: вставка по Enter в другое окно, Esc с возвратом фокуса,
-   вставка в терминал.
+   команды» + «Службы», разрешения Микрофон/Универсальный доступ/Мониторинг
+   ввода, вставка по Enter в TextEdit и в Terminal под русской раскладкой.
+   После обновления ad-hoc сборки Универсальный доступ приходится выдавать
+   заново.
+   Пока не проверено: Esc с возвратом фокуса, живой прогон на Windows.
