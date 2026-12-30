@@ -10,6 +10,8 @@ BIN="$ROOT/target/release/murlyka"
 ICON_SRC="$ROOT/crates/murlyka/assets/app-icon-1024.png"
 DIST="$ROOT/dist"
 APP_NAME="Murlyka.app"
+BUNDLE_ID="com.github.akagelo.murlyka"
+DESIGNATED_REQUIREMENT="=designated => identifier \"$BUNDLE_ID\""
 STAGE="$DIST/$APP_NAME"
 CONTENTS="$STAGE/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
@@ -87,7 +89,7 @@ cat > "$CONTENTS/Info.plist" <<EOF
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.akagelo.murlyka</string>
+  <string>${BUNDLE_ID}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
@@ -114,7 +116,7 @@ check_plist_value() {
     actual=$(plutil -extract "$1" raw "$CONTENTS/Info.plist") || fail "cannot read $1 from Info.plist"
     [ "$actual" = "$2" ] || fail "Info.plist $1 is '$actual', expected '$2'"
 }
-check_plist_value CFBundleIdentifier com.akagelo.murlyka
+check_plist_value CFBundleIdentifier "$BUNDLE_ID"
 check_plist_value CFBundleExecutable murlyka
 check_plist_value CFBundleShortVersionString "$VERSION"
 check_plist_value CFBundleVersion "$VERSION"
@@ -164,8 +166,8 @@ normalize_rpaths "$MACOS_DIR/libonnxruntime.dylib"
 
 codesign --force --sign - "$MACOS_DIR/libsherpa-onnx-c-api.dylib"
 codesign --force --sign - "$MACOS_DIR/libonnxruntime.dylib"
-codesign --force --sign - "$MACOS_DIR/murlyka"
-codesign --force --sign - "$STAGE"
+codesign --force --sign - --identifier "$BUNDLE_ID" --requirements "$DESIGNATED_REQUIREMENT" "$MACOS_DIR/murlyka"
+codesign --force --sign - --identifier "$BUNDLE_ID" --requirements "$DESIGNATED_REQUIREMENT" "$STAGE"
 
 check_loader_rpath() {
     count=$(otool -l "$1" | awk '/cmd LC_RPATH/ { in_rpath = 1; next } in_rpath && /path / { print $2; in_rpath = 0 }' | grep -Fxc '@loader_path' || true)
@@ -193,7 +195,15 @@ verify_app() {
     [ -f "$resources_dir/AppIcon.icns" ] || fail "missing $resources_dir/AppIcon.icns"
     icon_file=$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist") || fail "cannot read CFBundleIconFile from $app/Contents/Info.plist"
     [ "$icon_file" = "AppIcon" ] || fail "Info.plist CFBundleIconFile is '$icon_file', expected 'AppIcon'"
+    bundle_id=$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist") || fail "cannot read CFBundleIdentifier from $app/Contents/Info.plist"
+    [ "$bundle_id" = "$BUNDLE_ID" ] || fail "Info.plist CFBundleIdentifier is '$bundle_id', expected '$BUNDLE_ID'"
     codesign --verify --deep --strict "$app" || fail "codesign verification failed for $app"
+    requirement=$(codesign -d -r- "$app" 2>&1) || fail "cannot read designated requirement of $app"
+    expected_requirement="designated => identifier \"$BUNDLE_ID\""
+    case "$requirement" in
+        *"$expected_requirement"*) ;;
+        *) fail "unexpected designated requirement for $app: $requirement" ;;
+    esac
     check_loader_rpath "$macos_dir/murlyka"
     check_loader_rpath "$macos_dir/libsherpa-onnx-c-api.dylib"
     check_loader_rpath "$macos_dir/libonnxruntime.dylib"
