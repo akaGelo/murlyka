@@ -30,7 +30,10 @@ the offset.
 
 ### Resume with HTTP Range
 When `.part` exists with length `L > 0`, send `Range: bytes=L-`:
-- `206 Partial Content`: append the response body to `.part`.
+- `206 Partial Content`: append the response body to `.part` only when
+  `Content-Range` starts with `bytes L-`; if it is missing or starts
+  elsewhere, discard `.part` and repeat the request without `Range` in the
+  same attempt.
 - `200 OK`: the server ignored the range; truncate `.part` and write from
   zero in the same attempt (and adjust reported progress accordingly).
 - `416 Range Not Satisfiable`: discard `.part` and repeat the request without
@@ -52,8 +55,9 @@ the attempt, so the next retry starts from zero. This keeps the existing
 ### Progress
 Bytes already present in `.part` count as downloaded when an attempt starts,
 so the progress bar continues instead of jumping back. If the server forces a
-restart (`200`/`416`), the counter is adjusted back by the discarded bytes so
-it never reports more than the file's size.
+restart (`200`/`416` or an invalid `206` `Content-Range`), the counter is
+adjusted back by the discarded bytes so it never reports more than the file's
+size.
 
 ## Risks / Trade-offs
 
